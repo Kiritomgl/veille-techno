@@ -10,16 +10,17 @@ Veille **cybersécurité** et **admin sys & réseau** (BTS SIO SISR) : agrège I
 
 ```
 GitHub Actions (toutes les 30 min, et à chaque push sur main)
-  └─ npm test                 tests du filtre
+  └─ npm test                 tests (filtre, flux, CVE, logique de la page)
   └─ scripts/generer.js       télécharge les flux (IT-Connect, Korben, CERT-FR), filtre,
                               enrichit les CVE (KEV, EPSS, CVSS) et écrit :
         public/data/articles.json   données de la page
         public/data/cves.json       cache des CVE (relu à la génération suivante)
         public/rss*.xml
-  └─ publication sur GitHub Pages (dossier public/)
+  └─ npm run build            Vite compile l'interface React dans dist/ (+ copie de public/)
+  └─ publication sur GitHub Pages (dossier dist/)
 ```
 
-Le site est **100 % statique** : aucun code ne s'exécute quand on le visite.
+Le site est **100 % statique** : aucun code ne s'exécute côté serveur quand on le visite.
 - Si **une** source est en panne, ses articles de la version précédente sont conservés.
 - Si **toutes** les sources sont en panne, le workflow échoue et l'ancienne version reste en ligne.
 
@@ -33,18 +34,36 @@ lib/cve.js                     Enrichissement des CVE : KEV (CISA), EPSS (FIRST)
 lib/veille.js                  Enchaîne toutes les étapes
 lib/rss.js                     Construction des flux RSS
 scripts/generer.js             Génère public/data/articles.json et public/rss*.xml
-public/                        Le site (index.html, style.css, app.js, manifest, icônes)
+web/index.html                 Page d'entrée (la CSP y est ajoutée à la compilation)
+web/src/App.jsx                Application React : chargement, filtres, articles lus
+web/src/logique.js             Logique pure de la page (filtres, tri des CVE, dates) – testée
+web/src/composants/            Console (en-tête), Scene3D, Incidents, Filtres, Journal, Pied
+web/src/style.css              Design « poste de supervision » (thèmes sombre et clair)
+public/                        Fichiers recopiés tels quels : icônes, manifest, theme.js, données, RSS
+vite.config.js                 Compilation (Vite) + politique de sécurité du contenu (CSP)
 test/                          Tests (npm test)
 ```
+
+## Design
+
+Direction « poste de supervision » (SOC) : fond noir vert, vert acide pour le signal « en direct », **orange réservé au danger** (failles exploitées, à patcher). Typographies IBM Plex Sans Condensed (titres) et IBM Plex Mono (données), hébergées sur le site.
+
+L'en-tête est une scène 3D chargée **après** le journal (fichier séparé) :
+- fond animé **ShaderGradient** (relief liquide très lent, qui se réchauffe avec le nombre de failles KEV) ;
+- **noyau de menace** en React Three Fiber : il bat plus vite et vire du vert à l'orange quand les failles KEV augmentent, et chaque faille « à patcher » non lue de la semaine est un satellite en orbite.
+
+Économie de batterie : la 3D s'arrête quand l'en-tête n'est plus visible ou que l'onglet est en arrière-plan ; elle est figée si l'iPhone a activé « Réduire les animations ». Thème sombre par défaut, bouton soleil/lune pour le clair (mémorisé).
 
 ## Commandes
 
 | Commande | Rôle |
 |---|---|
-| `npm install` | Installe la dépendance (fast-xml-parser) |
-| `npm test` | Lance les tests du filtre et du lecteur de flux |
+| `npm install` | Installe les dépendances |
+| `npm test` | Lance tous les tests |
 | `npm run apercu` | Affiche dans le terminal ce qui est gardé / masqué sur les vrais flux |
-| `npm run dev` | Génère les données puis sert le site sur http://localhost:3000 |
+| `npm run generer` | Télécharge les flux et écrit les données dans `public/` |
+| `npm run dev` | Sert l'interface avec rechargement à chaud (http://localhost:5173) |
+| `npm run build` puis `npm run voir` | Compile la version publiée dans `dist/` et la sert en local |
 
 Pour forcer une mise à jour : onglet **Actions** → **Veille** → **Run workflow**.
 
@@ -75,7 +94,8 @@ Règles « À patcher » : alerte CERT-FR, CVE au catalogue KEV, CVSS ≥ 9 (art
 - Workflow en moindre privilège (lecture seule par défaut, droit de publication limité au job de publication), actions épinglées par SHA.
 - **Dependabot** propose chaque lundi les mises à jour de npm et des actions (SHA compris) ; chaque proposition est testée par le workflow, sans jamais être publiée.
 - Anti-SSRF : l'adresse JSON d'une publication CERT-FR est reconstruite à partir de sa seule référence, jamais reprise telle quelle du flux.
-- Le contenu des flux n'est jamais inséré avec `innerHTML` : uniquement `textContent` / `createElement`.
+- Le contenu des flux n'est jamais inséré comme du HTML : React échappe tout le texte, `dangerouslySetInnerHTML` (l'équivalent d'`innerHTML`) n'est jamais utilisé, et chaque lien passe par `urlSure()` (http/https uniquement).
+- CSP stricte : scripts, styles et polices viennent uniquement du site (aucun CDN) ; la 3D n'utilise que l'éclairage calculé (`lightType="3d"`), sans télécharger d'images HDR externes.
 - Liens validés (http/https seulement), `utm_*` retirés ; images en https uniquement.
 - CSP stricte (`script-src 'self'`) en balise `<meta>` (GitHub Pages ne permet pas d'en-têtes HTTP personnalisés).
 

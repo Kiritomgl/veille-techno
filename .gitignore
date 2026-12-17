@@ -6,3 +6,4 @@ node_modules/
 # Fichiers générés par scripts/generer.js (GitHub Actions)
 public/data/
 public/rss*.xml
+dist/

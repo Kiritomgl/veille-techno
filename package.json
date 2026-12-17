@@ -1,7 +1,7 @@
 {
   "name": "veille-techno",
   "version": "1.0.0",
-  "description": "Veille techno cybersécurité & admin sys/réseau (IT-Connect + Korben), filtrée, générée par GitHub Actions et publiée sur GitHub Pages",
+  "description": "Veille techno cybersécurité & admin sys/réseau (IT-Connect, Korben, CERT-FR) : générée par GitHub Actions, interface React + 3D, publiée sur GitHub Pages",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,11 +9,26 @@
   },
   "scripts": {
     "generer": "node scripts/generer.js",
-    "dev": "node scripts/generer.js && node scripts/dev-server.js",
+    "dev": "vite",
+    "build": "vite build",
     "apercu": "node scripts/apercu.js",
+    "voir": "vite preview",
     "test": "node --test"
   },
   "dependencies": {
-    "fast-xml-parser": "^5.12.1"
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans-condensed": "^5.3.1",
+    "@react-three/fiber": "^9.8.2",
+    "@shadergradient/react": "^2.4.20",
+    "camera-controls": "^3.1.2",
+    "fast-xml-parser": "^5.12.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "three-stdlib": "^2.36.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.4"
   }
 }

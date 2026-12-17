@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="sombre">
+<head>
+  <meta charset="utf-8">
+  <!-- La CSP est ajoutée ici au moment du build (vite.config.js) : GitHub Pages ne permet pas d'en-têtes HTTP. -->
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Veille // poste de supervision</title>
+  <meta name="description" content="Veille cybersécurité et admin sys & réseau : IT-Connect, Korben et CERT-FR, filtrés et enrichis (KEV, EPSS, CVSS).">
+  <meta name="theme-color" content="#0b0e0c">
+  <meta name="color-scheme" content="dark light">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Veille">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" title="Ma veille techno" href="/rss.xml">
+  <script src="/theme.js"></script>
+  <script type="module" src="/src/main.jsx"></script>
+</head>
+<body>
+  <div id="racine"></div>
+  <noscript><p class="noscript">Cette veille a besoin de JavaScript. Les flux RSS restent disponibles : <a href="rss.xml">rss.xml</a>.</p></noscript>
+</body>
+</html>

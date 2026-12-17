@@ -40,11 +40,15 @@ jobs:
       - name: Installer les dépendances (versions exactes du package-lock.json)
         run: npm ci
 
-      - name: Tests du filtre
+      - name: Tests (filtre, flux, CVE, logique de la page)
         run: npm test
 
       - name: Télécharger et filtrer les flux
         run: node scripts/generer.js
+
+      # Vite compile l'interface React dans dist/ et y recopie public/ (données + RSS).
+      - name: Compiler l'interface (React + 3D)
+        run: npm run build
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
         if: github.event_name != 'pull_request'
@@ -52,7 +56,7 @@ jobs:
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name != 'pull_request'
         with:
-          path: public
+          path: dist
 
   publier:
     needs: generer
