@@ -38,6 +38,27 @@ const entree = { px: 0, py: 0, defile: 0, hauteurEntete: 600, t: 0, vitesse: 1, 
 // réduire les animations) ou figée. La parallaxe liée au défilement n'existe qu'en mode plein.
 const MODES = { plein: { vitesse: 1, parallaxe: 1 }, doux: { vitesse: 0.35, parallaxe: 0 }, fige: { vitesse: 0, parallaxe: 0 } };
 
+/**
+ * Qualité adaptative : mesure les images par seconde (par fenêtres de 1,5 s).
+ * Sous 50 i/s, on baisse d'un cran ; jamais de remontée (évite les va-et-vient).
+ * Une scène trop lourde fait attendre le navigateur, et le défilement devient lent.
+ */
+function Moniteur({ qualite, onBaisse }) {
+  const mesure = useRef({ images: 0, debut: 0, ignore: 2 });
+  useFrame((state) => {
+    const m = mesure.current;
+    const maintenant = state.clock.elapsedTime;
+    if (!m.debut) m.debut = maintenant;
+    m.images++;
+    if (maintenant - m.debut < 1.5) return;
+    const fps = m.images / (maintenant - m.debut);
+    m.images = 0; m.debut = maintenant;
+    if (m.ignore > 0) { m.ignore--; return; } // les premières secondes (chargement) ne comptent pas
+    if (fps < 50 && qualite > 0) { m.ignore = 1; onBaisse(); }
+  });
+  return null;
+}
+
 /** Avance le « temps de la scène » : premier composant du Canvas, donc mis à jour en premier. */
 function Temps() {
   useFrame((_, delta) => { entree.t += Math.min(delta, 0.1) * entree.vitesse; });
@@ -146,8 +167,8 @@ function Reseau({ nbNoeuds, nbPaquets, palette, partAlerte }) {
     const dt = delta * entree.vitesse;
     const d = (entree.defile / innerHeight) * entree.parallaxe;
     g.rotation.y += dt * 0.02;
-    g.rotation.x = THREE.MathUtils.damp(g.rotation.x, d * 0.12, 4, delta);
-    g.position.y = THREE.MathUtils.damp(g.position.y, Math.sin(d * 0.35) * 0.6, 4, delta);
+    g.rotation.x = THREE.MathUtils.damp(g.rotation.x, d * 0.12, 10, delta);
+    g.position.y = THREE.MathUtils.damp(g.position.y, Math.sin(d * 0.35) * 0.6, 10, delta);
 
     paquets.forEach((p, i) => {
       const a = noeuds[p.de], b = noeuds[p.vers];
@@ -207,7 +228,7 @@ function Particules({ nombre, palette }) {
     const d = (entree.defile / innerHeight) * entree.parallaxe;
     ref.current.rotation.y -= delta * entree.vitesse * 0.008;
     // Parallaxe : le champ tourne avec le défilement (sans fin, donc sans saut).
-    ref.current.rotation.x = THREE.MathUtils.damp(ref.current.rotation.x, d * 0.09, 5, delta);
+    ref.current.rotation.x = THREE.MathUtils.damp(ref.current.rotation.x, d * 0.09, 10, delta);
   });
   return (
     <points ref={ref}>
@@ -276,7 +297,7 @@ function Noyau({ kev, ouverts, palette, fige, bloom }) {
     const g = groupe.current;
     if (!fige) {
       g.rotation.y += dt * 0.12;
-      g.rotation.x = THREE.MathUtils.damp(g.rotation.x, (entree.py * 0.25 + (entree.defile / H) * 0.6) * entree.parallaxe, 3, delta);
+      g.rotation.x = THREE.MathUtils.damp(g.rotation.x, (entree.py * 0.25 + (entree.defile / H) * 0.6) * entree.parallaxe, 8, delta);
       coque.current.rotation.x -= dt * 0.05;
       anneaux.current.rotation.z += dt * 0.3;
     }
@@ -370,8 +391,12 @@ export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
   const fige = mode === 'fige';
   const anime = actif && !fige;
   Object.assign(entree, MODES[mode] ?? MODES.plein);
-  // Vrai bloom : seulement sur ordinateur, en thème sombre (sur fond clair, une lueur salit l'image).
-  const bloom = !mobile && theme === 'sombre';
+  const [qualite, setQualite] = useState(3);
+  const baisser = () => setQualite((q) => Math.max(0, q - 1));
+  // Vrai bloom : seulement sur ordinateur, en thème sombre (sur fond clair, une lueur salit l'image),
+  // et seulement si la machine suit (qualité ≥ 2).
+  const bloom = !mobile && theme === 'sombre' && qualite >= 2;
+  const dpr = Math.min(globalThis.devicePixelRatio || 1, qualite === 3 ? (mobile ? 1.5 : bloom ? 1 : 1.5) : qualite >= 1 ? 1 : 0.75);
   const partAlerte = Math.min(kev / 30, 0.5); // jusqu'à la moitié des paquets en orange
 
   const color1 = useMemo(
@@ -396,7 +421,8 @@ export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
   return (
     <div className="fond3d" aria-hidden="true">
       <div className="fond3d-couche fond3d-gradient">
-        <ShaderGradientCanvas pointerEvents="none" pixelDensity={mobile ? 0.75 : 1} fov={45} lazyLoad={false} powerPreference="low-power">
+        {/* Dégradé flou : calculé à demi-résolution, la différence ne se voit pas (4× moins de pixels). */}
+        <ShaderGradientCanvas pointerEvents="none" pixelDensity={qualite >= 1 ? 0.5 : 0.35} fov={45} lazyLoad={false} powerPreference="low-power">
           <ShaderGradient
             control="props" type="waterPlane"
             animate={anime ? 'on' : 'off'} uTime={fige ? 2 : 0}
@@ -412,19 +438,20 @@ export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
       <div className="fond3d-couche">
         <Canvas
           frameloop={anime ? 'always' : 'demand'}
-          dpr={mobile ? [1, 1.5] : [1, bloom ? 1.5 : 2]}
+          dpr={dpr}
           camera={{ position: [0, 0, 7], fov: 40, near: 0.1, far: 60 }}
           gl={{ antialias: !bloom, alpha: true, powerPreference: 'high-performance' }}
           style={{ pointerEvents: 'none' }}
         >
           <Temps />
+          <Moniteur qualite={qualite} onBaisse={baisser} />
           <Camera fige={fige} />
-          <Particules nombre={mobile ? 700 : 1600} palette={palette} />
+          <Particules nombre={(mobile ? 700 : 1200) >> (qualite === 0 ? 1 : 0)} palette={palette} />
           <Reseau nbNoeuds={mobile ? 46 : 80} nbPaquets={mobile ? 22 : 48} palette={palette} partAlerte={partAlerte} />
           <Noyau kev={kev} ouverts={ouverts} palette={palette} fige={fige} bloom={bloom} />
           {bloom && (
-            <EffectComposer multisampling={4}>
-              <Bloom intensity={0.85} luminanceThreshold={0.15} luminanceSmoothing={0.35} mipmapBlur radius={0.7} />
+            <EffectComposer multisampling={0} resolutionScale={0.5}>
+              <Bloom intensity={0.85} luminanceThreshold={0.15} luminanceSmoothing={0.35} mipmapBlur radius={0.7} resolutionScale={0.5} />
             </EffectComposer>
           )}
         </Canvas>
