@@ -106,3 +106,18 @@ test('espaces et tirets interchangeables (catégories Korben)', () => {
 test('Secure Boot / UEFI : gardé', () => {
   garde({ titre: 'Hiren’s BootCD PE 2.0.0 : Secure Boot, pilotes, 102 outils…', categories: ['Logiciel - OS', 'UEFI'] });
 });
+
+// --- CERT-FR ---------------------------------------------------------------
+test('alerte CERT-FR : toujours gardée et À patcher', () => {
+  const r = analyser({ titre: 'Vulnérabilité dans les produits Mitel (17 décembre 2026)', type: 'alerte' });
+  assert.equal(r.masque, false);
+  assert.equal(r.aPatcher, true);
+});
+
+test('avis CERT-FR : gardé si le produit est dans le PARC, sinon masqué', () => {
+  garde({ titre: 'Multiples vulnérabilités dans les produits Fortinet (10 décembre 2026)', type: 'avis' });
+  garde({ titre: 'Multiples vulnérabilités dans GLPI (10 décembre 2026)', type: 'avis' });
+  const r = analyser({ titre: 'Multiples vulnérabilités dans Laravel (09 décembre 2026)', type: 'avis' });
+  assert.equal(r.masque, true);
+  assert.equal(r.raison, 'Avis CERT-FR hors parc suivi');
+});

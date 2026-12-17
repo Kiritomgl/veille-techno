@@ -8,6 +8,7 @@ on:
     - cron: '7,37 * * * *'
   push:
     branches: [main] # à chaque modification du code (ex. du filtre)
+  pull_request: # propositions (ex. Dependabot) : tests + génération, SANS publication
   workflow_dispatch: # bouton « Run workflow » dans l'onglet Actions
 
 # Moindre privilège : par défaut, le workflow ne peut que LIRE le dépôt.
@@ -15,8 +16,9 @@ permissions:
   contents: read
 
 # Jamais deux publications en même temps ; on n'annule pas celle en cours.
+# Les pull requests ont leur propre file d'attente.
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: false
 
 jobs:
@@ -45,13 +47,16 @@ jobs:
         run: node scripts/generer.js
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+        if: github.event_name != 'pull_request'
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name != 'pull_request'
         with:
           path: public
 
   publier:
     needs: generer
+    if: github.event_name != 'pull_request' # une proposition n'est jamais publiée
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Seul ce job a le droit de publier sur Pages.

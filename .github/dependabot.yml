@@ -1,0 +1,34 @@
+# Dependabot ouvre automatiquement des pull requests de mise à jour.
+# Indispensable ici : nos actions sont épinglées par SHA, elles ne se mettraient
+# jamais à jour toutes seules. Les tests (npm test) tournent sur chaque proposition.
+version: 2
+updates:
+  # Paquets npm (fast-xml-parser)
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '07:00'
+      timezone: Europe/Paris
+    groups:
+      npm:
+        patterns: ['*']
+    commit-message:
+      prefix: 'deps'
+    open-pull-requests-limit: 5
+
+  # Actions GitHub du workflow (SHA + commentaire de version mis à jour)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '07:00'
+      timezone: Europe/Paris
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: 'ci'
+    open-pull-requests-limit: 5

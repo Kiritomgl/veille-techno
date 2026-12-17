@@ -153,6 +153,26 @@ h1 { margin: 0; font-size: 30px; letter-spacing: -.02em; }
 .tag.materiel { color: var(--materiel); background: color-mix(in srgb, var(--materiel) 14%, transparent); }
 .tag.apatcher { color: #fff; background: var(--rouge); }
 a.tag.cve { position: relative; z-index: 1; text-decoration: none; font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--rouge); background: var(--rouge-fond); }
+/* CVE colorées selon la gravité CVSS */
+a.tag.cve.sev-critique { color: #fff; background: #b42318; }
+a.tag.cve.sev-haute { color: #b54708; background: #fef0c7; }
+a.tag.cve.sev-moyenne { color: #8a6d00; background: #fdf7d4; }
+a.tag.cve.sev-basse { color: var(--doux); background: var(--bord); }
+a.tag.cve.sev-inconnue { color: var(--doux); background: transparent; border: 1px solid var(--bord); }
+@media (prefers-color-scheme: dark) {
+  a.tag.cve.sev-critique { background: #d92d20; }
+  a.tag.cve.sev-haute { color: #fdb022; background: #3d2a0a; }
+  a.tag.cve.sev-moyenne { color: #fde272; background: #35300c; }
+}
+.tag.kev { color: #fff; background: #912018; }
+.tag.epss { color: var(--rouge); background: var(--rouge-fond); }
+.tag.certfr { color: #1f4e9c; background: #e0eaff; }
+.tag.certfr-alerte { color: #fff; background: #1f4e9c; }
+@media (prefers-color-scheme: dark) {
+  .tag.certfr { color: #9db8ff; background: #1c2740; }
+  .tag.certfr-alerte { background: #3b6fd8; }
+}
+.tag.plus { color: var(--doux); background: transparent; border: 1px dashed var(--bord); }
 .raison { margin: 6px 0 0; font-size: 12.5px; color: var(--rouge); }
 
 .vide { text-align: center; color: var(--doux); padding: 40px 10px; }

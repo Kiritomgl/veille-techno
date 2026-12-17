@@ -7,6 +7,7 @@ const CLES = { lus: 'veille.lus', visite: 'veille.derniereVisite' };
 const THEMES = [
   { id: 'tout', label: 'Tout' },
   { id: 'patch', label: '⚠ À patcher', rouge: true },
+  { id: 'kev', label: '🔥 Exploitées', rouge: true },
   { id: 'cyber', label: 'Cyber' },
   { id: 'admin', label: 'Admin sys & réseau' },
   { id: 'materiel', label: 'Matériel utile' },
@@ -24,6 +25,7 @@ const etat = {
   recherche: '',
   nonLus: false,
   masques: false,
+  cves: {}, // infos par CVE : CVSS, KEV, EPSS (calculées par GitHub Actions)
 };
 
 // ------------------------------------------------------------ stockage ---
@@ -97,7 +99,8 @@ function articlesFiltres() {
   return etat.articles.filter((a) => {
     if (a.masque !== etat.masques) return false;
     if (etat.theme === 'patch' && !a.aPatcher) return false;
-    if (!['tout', 'patch'].includes(etat.theme) && !a.themes.includes(etat.theme)) return false;
+    if (etat.theme === 'kev' && !a.kev) return false;
+    if (!['tout', 'patch', 'kev'].includes(etat.theme) && !a.themes.includes(etat.theme)) return false;
     if (etat.sourcesActives.size && !etat.sourcesActives.has(a.source)) return false;
     if (etat.nonLus && estLu(a)) return false;
     if (q && !a._texte.includes(q)) return false;
@@ -118,6 +121,7 @@ function rendreFiltres() {
   const compte = {
     tout: visibles.length,
     patch: visibles.filter((a) => a.aPatcher).length,
+    kev: visibles.filter((a) => a.kev).length,
     cyber: visibles.filter((a) => a.themes.includes('cyber')).length,
     admin: visibles.filter((a) => a.themes.includes('admin')).length,
     materiel: visibles.filter((a) => a.themes.includes('materiel')).length,
@@ -171,21 +175,38 @@ function carte(a) {
   const d = a.date ? new Date(a.date) : null;
   const meta = el('div', { className: 'meta' },
     el('span', {}, a.source),
-    d ? el('time', { datetime: a.date }, fmtHeure.format(d)) : null,
+    // Le CERT-FR ne donne que le jour (minuit UTC) : on n'affiche pas une fausse heure.
+    d && !a.date.endsWith('T00:00:00.000Z') ? el('time', { datetime: a.date }, fmtHeure.format(d)) : null,
     estNouveau(a) && !lu ? el('span', { className: 'nouveau' }, '● Nouveau') : null,
   );
 
   const tags = el('div', { className: 'tags' });
   if (a.aPatcher) tags.append(el('span', { className: 'tag apatcher' }, 'À patcher'));
-  for (const t of a.themes) tags.append(el('span', { className: `tag ${t}` }, LABELS[t] ?? t));
-  for (const cve of a.cves.slice(0, 4)) {
-    if (!/^CVE-\d{4}-\d{4,7}$/.test(cve)) continue;
-    tags.append(el('a', {
-      className: 'tag cve',
-      href: `https://www.cve.org/CVERecord?id=${encodeURIComponent(cve)}`,
-      target: '_blank', rel: 'noopener noreferrer',
-    }, cve));
+  if (a.type === 'alerte') tags.append(el('span', { className: 'tag certfr-alerte' }, 'Alerte CERT-FR'));
+  if (a.type === 'avis') tags.append(el('span', { className: 'tag certfr' }, 'Avis CERT-FR'));
+
+  const cves = cvesTriees(a);
+  const kev = cves.filter((c) => c.kev);
+  if (a.kev === true || kev.length) {
+    const rancon = kev.some((c) => c.kevRancon);
+    tags.append(el('span', { className: 'tag kev', title: 'Au catalogue KEV de la CISA : faille réellement exploitée par des attaquants' },
+      `🔥 Exploitée (KEV)${rancon ? ' · rançongiciels' : ''}`));
   }
+  const epssMax = Math.max(0, ...cves.map((c) => c.epss ?? 0));
+  if (epssMax >= 0.1) {
+    tags.append(el('span', { className: 'tag epss', title: "EPSS : probabilité d'exploitation dans les 30 jours" }, `EPSS ${Math.round(epssMax * 100)} %`));
+  }
+  for (const t of a.themes) tags.append(el('span', { className: `tag ${t}` }, LABELS[t] ?? t));
+  for (const c of cves.slice(0, 3)) {
+    tags.append(el('a', {
+      className: `tag cve ${classeSeverite(c.cvss)}`,
+      href: `https://www.cve.org/CVERecord?id=${encodeURIComponent(c.id)}`,
+      target: '_blank', rel: 'noopener noreferrer',
+      title: [c.cvss != null ? `CVSS ${c.cvss}${c.severite ? ` (${c.severite})` : ''}` : 'CVSS inconnu',
+        c.epss != null ? `EPSS ${(c.epss * 100).toFixed(1)} %` : '', c.kev ? `KEV depuis le ${c.kevAjout}` : ''].filter(Boolean).join(' · '),
+    }, c.cvss != null ? `${c.id} · ${c.cvss.toFixed(1)}` : c.id));
+  }
+  if (cves.length > 3) tags.append(el('span', { className: 'tag plus' }, `+${cves.length - 3} CVE`));
 
   const corps = el('div', { className: 'corps' },
     meta,
@@ -202,6 +223,35 @@ function carte(a) {
   vignette?.addEventListener('error', () => vignette.remove());
 
   return el('article', { className: `carte${lu ? ' lu' : ''}${a.aPatcher ? ' patcher' : ''}` }, vignette, corps);
+}
+
+/** CVE d'un article avec leurs infos, de la plus urgente à la moins urgente. */
+function cvesTriees(a) {
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return a.cves
+    .filter((id) => /^CVE-\d{4}-\d{4,7}$/.test(id))
+    .map((id) => {
+      const i = etat.cves[id] ?? {};
+      const cvss = num(i.cvss);
+      return {
+        id,
+        cvss: cvss != null && cvss >= 0 && cvss <= 10 ? cvss : null,
+        severite: typeof i.severite === 'string' ? i.severite : '',
+        epss: num(i.epss),
+        kev: i.kev === true,
+        kevRancon: i.kevRancon === true,
+        kevAjout: typeof i.kevAjout === 'string' ? i.kevAjout : '',
+      };
+    })
+    .sort((x, y) => (y.kev - x.kev) || ((y.cvss ?? -1) - (x.cvss ?? -1)) || ((y.epss ?? 0) - (x.epss ?? 0)));
+}
+
+function classeSeverite(cvss) {
+  if (cvss == null) return 'sev-inconnue';
+  if (cvss >= 9) return 'sev-critique';
+  if (cvss >= 7) return 'sev-haute';
+  if (cvss >= 4) return 'sev-moyenne';
+  return 'sev-basse';
 }
 
 function motsTrouves(a) {
@@ -274,6 +324,7 @@ async function charger() {
     if (!rep.ok || !Array.isArray(donnees.articles)) throw new Error(donnees.erreur || `HTTP ${rep.status}`);
     etat.sources = donnees.sources ?? [];
     etat.genereLe = Date.parse(donnees.genereLe) || null;
+    etat.cves = donnees.cves && typeof donnees.cves === 'object' ? donnees.cves : {};
     etat.articles = donnees.articles.map((a) => ({
       ...a,
       themes: Array.isArray(a.themes) ? a.themes : [],

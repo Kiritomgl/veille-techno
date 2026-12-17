@@ -1,8 +1,8 @@
 // Affiche en console ce que le filtre garde et masque, sur les vrais flux.
 // Lancement : npm run apercu
-import { recupererArticles } from '../lib/flux.js';
+import { construireVeille } from '../lib/veille.js';
 
-const { sources, articles } = await recupererArticles();
+const { sources, articles, cves } = await construireVeille(null, { log: () => {} });
 
 console.log('\n=== SOURCES ===');
 for (const s of sources) {
@@ -16,7 +16,11 @@ const court = (s, n = 90) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 console.log(`\n=== GARDÉS (${gardes.length}) ===`);
 for (const a of gardes) {
   const tags = [a.aPatcher ? 'PATCH' : '', ...a.themes].filter(Boolean).join(',');
-  console.log(`[${a.source.padEnd(10)}] ${court(a.titre)}\n     -> ${tags} · mots : ${Object.values(a.mots).flat().slice(0, 5).join(', ')}${a.cves.length ? ` · ${a.cves.join(' ')}` : ''}`);
+  const detailsCVE = a.cves.slice(0, 4).map((id) => {
+    const c = cves[id] ?? {};
+    return [id, typeof c.cvss === 'number' ? `CVSS ${c.cvss}` : '', c.kev ? 'KEV' : '', typeof c.epss === 'number' ? `EPSS ${(c.epss * 100).toFixed(1)}%` : ''].filter(Boolean).join(' ');
+  });
+  console.log(`[${a.source.padEnd(10)}] ${court(a.titre)}\n     -> ${tags}${a.kev ? ',KEV' : ''} · mots : ${Object.values(a.mots).flat().slice(0, 5).join(', ')}${detailsCVE.length ? ` · ${detailsCVE.join(' | ')}` : ''}`);
 }
 
 console.log(`\n=== MASQUÉS (${masques.length}) ===`);

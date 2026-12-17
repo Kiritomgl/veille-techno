@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lireFlux, nettoyerLien, resumer, extraireCVE, recupererArticles, fusionnerAvecPrecedent } from '../lib/flux.js';
+import { lireFlux, nettoyerLien, resumer, extraireCVE, recupererArticles, fusionnerAvecPrecedent, urlJsonCERTFR, completerCVECERTFR } from '../lib/flux.js';
 import { construireRSS, FLUX_RSS } from '../lib/rss.js';
 
 const FLUX = `<?xml version="1.0" encoding="UTF-8"?>
@@ -58,7 +58,7 @@ test('une source en panne n’empêche pas les autres + doublons page 1/2 suppri
     const r = await recupererArticles([
       { id: 'a', nom: 'A', urls: ['https://a/feed', 'https://a/feed?paged=2'] },
       { id: 'b', nom: 'B', urls: ['https://panne/feed'] },
-    ]);
+    ], { ageMaxJours: Infinity });
     assert.equal(r.articles.length, 1, 'doublon supprimé');
     assert.equal(r.sources.find((s) => s.id === 'a').ok, true);
     assert.equal(r.sources.find((s) => s.id === 'b').ok, false);
@@ -94,5 +94,43 @@ test('source en panne : ses articles de la version précédente sont repris et r
 });
 
 test('flux RSS générés : un par thème + patch + tout', () => {
-  assert.deepEqual(FLUX_RSS.map((f) => f.fichier), ['rss.xml', 'rss-cyber.xml', 'rss-admin.xml', 'rss-materiel.xml', 'rss-patch.xml', 'rss-tout.xml']);
+  assert.deepEqual(FLUX_RSS.map((f) => f.fichier), ['rss.xml', 'rss-cyber.xml', 'rss-admin.xml', 'rss-materiel.xml', 'rss-patch.xml', 'rss-kev.xml', 'rss-tout.xml']);
+});
+
+// --- CERT-FR ---------------------------------------------------------------
+test('urlJsonCERTFR : reconstruit l’adresse JSON, refuse tout autre serveur (anti-SSRF)', () => {
+  assert.equal(urlJsonCERTFR('https://www.cert.cyber.gouv.fr/avis/CERTFR-2026-AVI-1569/'), 'https://cert.cyber.gouv.fr/avis/CERTFR-2026-AVI-1569/json/');
+  assert.equal(urlJsonCERTFR('https://www.cert.ssi.gouv.fr/alerte/CERTFR-2025-ALE-001/'), 'https://cert.cyber.gouv.fr/alerte/CERTFR-2025-ALE-001/json/');
+  assert.equal(urlJsonCERTFR('https://cert.cyber.gouv.fr.attaquant.com/avis/CERTFR-2026-AVI-1/'), null);
+  assert.equal(urlJsonCERTFR('https://www.cert.cyber.gouv.fr/avis/../../admin/'), null);
+  assert.equal(urlJsonCERTFR('http://www.cert.cyber.gouv.fr/avis/CERTFR-2026-AVI-1/'), null);
+});
+
+test('completerCVECERTFR : télécharge les nouvelles publications, reprend les connues', async () => {
+  const demandes = [];
+  const fetcher = async (url) => {
+    demandes.push(url);
+    return new Response(JSON.stringify({ cves: [{ name: 'CVE-2026-1111' }, { name: 'pas-une-cve' }] }));
+  };
+  const articles = [
+    { source: 'CERT-FR', lien: 'https://www.cert.cyber.gouv.fr/avis/CERTFR-2026-AVI-1/', cves: [] },
+    { source: 'CERT-FR', lien: 'https://www.cert.cyber.gouv.fr/avis/CERTFR-2026-AVI-2/', cves: [] },
+    { source: 'Korben', lien: 'https://korben.info/x.html', cves: [] },
+  ];
+  const precedent = { articles: [{ source: 'CERT-FR', lien: 'https://www.cert.cyber.gouv.fr/avis/CERTFR-2026-AVI-2/', cves: ['CVE-2026-2222'], cvesCertfr: true }] };
+  const r = await completerCVECERTFR(articles, precedent, { fetcher });
+  assert.deepEqual(demandes, ['https://cert.cyber.gouv.fr/avis/CERTFR-2026-AVI-1/json/']);
+  assert.deepEqual(r.articles.map((a) => a.cves), [['CVE-2026-1111'], ['CVE-2026-2222'], []]);
+  assert.deepEqual(r.etat, { repris: 1, telecharges: 1, erreurs: 0 });
+});
+
+test('les publications trop anciennes sont ignorées (flux d’alertes CERT-FR)', async () => {
+  const fetchOrigine = globalThis.fetch;
+  globalThis.fetch = async () => new Response(FLUX);
+  try {
+    const r = await recupererArticles([{ id: 'a', nom: 'A', urls: ['https://a/feed'] }], { ageMaxJours: 45, maintenant: Date.parse('2026-12-17') });
+    assert.equal(r.articles.length, 0, 'article de décembre 2025 ignoré');
+  } finally {
+    globalThis.fetch = fetchOrigine;
+  }
 });
