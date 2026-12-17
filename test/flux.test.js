@@ -1,0 +1,75 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { lireFlux, nettoyerLien, resumer, extraireCVE, recupererArticles } from '../lib/flux.js';
+import { construireRSS } from '../api/rss.js';
+
+const FLUX = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel><title>Test</title>
+  <item>
+    <title>Faille critique dans Fortinet : CVE-2025-24472 exploitée</title>
+    <link>https://www.it-connect.fr/faille-fortinet/?utm_source=rss&amp;utm_medium=rss&amp;id=4</link>
+    <pubDate>Tue, 16 Dec 2025 08:00:00 +0000</pubDate>
+    <category><![CDATA[Cybersécurité]]></category>
+    <category><![CDATA[Cybersécurité]]></category>
+    <description><![CDATA[<p>Une faille&nbsp;importante &#8211; la cve-2025-24472 <script>alert(1)</script>…</p><p>L’article Faille est apparu en premier sur IT-Connect.</p>]]></description>
+    <content:encoded><![CDATA[<img src="http://insecure.example/a.jpg"><img src="https://cdn.example/b.webp?x=1&amp;y=2">]]></content:encoded>
+  </item>
+  <item>
+    <title>Article sans lien valide</title>
+    <link>javascript:alert(1)</link>
+  </item>
+</channel></rss>`;
+
+test('lecture d’un flux : champs, nettoyage, image https, CVE', () => {
+  const [a, ...reste] = lireFlux(FLUX, 'IT-Connect');
+  assert.equal(reste.length, 0, 'le lien javascript: est rejeté');
+  assert.equal(a.lien, 'https://www.it-connect.fr/faille-fortinet/?id=4');
+  assert.equal(a.date, '2025-12-16T08:00:00.000Z');
+  assert.deepEqual(a.categories, ['Cybersécurité']);
+  assert.equal(a.image, 'https://cdn.example/b.webp?x=1&y=2');
+  assert.deepEqual(a.cves, ['CVE-2025-24472']);
+  assert.equal(a.resume, 'Une faille importante – la cve-2025-24472 …');
+  assert.equal(a.aPatcher, true);
+});
+
+test('nettoyerLien retire utm_* et refuse les schémas dangereux', () => {
+  assert.equal(nettoyerLien('https://korben.info/x.html?utm_source=a&utm_campaign=b'), 'https://korben.info/x.html');
+  assert.equal(nettoyerLien('data:text/html,coucou'), null);
+});
+
+test('résumé : 260 caractères max', () => {
+  const r = resumer('<p>' + 'mot '.repeat(200) + '</p>');
+  assert.ok(r.length <= 260);
+  assert.ok(r.endsWith('…'));
+});
+
+test('extraireCVE déduplique et met en majuscules', () => {
+  assert.deepEqual(extraireCVE('cve-2024-3094 et CVE-2024-3094', 'CVE-2023-1234567'), ['CVE-2024-3094', 'CVE-2023-1234567']);
+});
+
+test('une source en panne n’empêche pas les autres + doublons page 1/2 supprimés', async () => {
+  const fetchOrigine = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('panne')) throw new Error('ECONNREFUSED');
+    return new Response(FLUX, { status: 200 });
+  };
+  try {
+    const r = await recupererArticles([
+      { id: 'a', nom: 'A', urls: ['https://a/feed', 'https://a/feed?paged=2'] },
+      { id: 'b', nom: 'B', urls: ['https://panne/feed'] },
+    ]);
+    assert.equal(r.articles.length, 1, 'doublon supprimé');
+    assert.equal(r.sources.find((s) => s.id === 'a').ok, true);
+    assert.equal(r.sources.find((s) => s.id === 'b').ok, false);
+  } finally {
+    globalThis.fetch = fetchOrigine;
+  }
+});
+
+test('flux RSS fusionné : XML échappé', () => {
+  const [a] = lireFlux(FLUX, 'IT-Connect');
+  const x = construireRSS([{ ...a, titre: 'A <b> & "c"' }], { selfUrl: 'https://x/api/rss', siteUrl: 'https://x/', titre: 'T' });
+  assert.match(x, /<title>\[IT-Connect\] A &lt;b&gt; &amp; &quot;c&quot;<\/title>/);
+  assert.ok(!x.includes('<script>'));
+});

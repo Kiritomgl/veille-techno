@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ma veille techno</title>
+  <meta name="description" content="Veille cybersécurité et admin sys & réseau : IT-Connect et Korben, filtrés.">
+  <meta name="theme-color" content="#f4f5f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1218" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Veille">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" title="Ma veille techno" href="/api/rss">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="entete">
+    <div class="entete-ligne">
+      <div>
+        <h1>Veille</h1>
+        <p id="statut" class="statut" aria-live="polite">Chargement…</p>
+      </div>
+      <button id="actualiser" class="bouton" type="button" aria-label="Actualiser">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Actualiser</span>
+      </button>
+    </div>
+    <p id="alertes-sources" class="alerte-source" hidden></p>
+  </header>
+
+  <section id="patch" class="patch" hidden aria-labelledby="patch-titre">
+    <h2 id="patch-titre">⚠ À patcher</h2>
+    <ul id="patch-liste"></ul>
+  </section>
+
+  <nav class="filtres" aria-label="Filtres">
+    <div class="defile" id="filtres-themes" role="group" aria-label="Thèmes"></div>
+    <div class="defile" id="filtres-sources" role="group" aria-label="Sources et options"></div>
+    <input id="recherche" class="recherche" type="search" placeholder="Rechercher (titre, résumé, CVE…)" autocomplete="off" enterkeyhint="search" aria-label="Rechercher">
+  </nav>
+
+  <div class="barre">
+    <span id="compteur"></span>
+    <button id="tout-lu" class="lien-bouton" type="button">Tout marquer lu</button>
+  </div>
+
+  <main id="liste" aria-live="polite"></main>
+
+  <footer class="pied">
+    Sources : IT-Connect, Korben · <a href="/api/rss">Flux RSS</a> · <a href="/api/rss?theme=cyber">RSS cyber</a>
+  </footer>
+</body>
+</html>

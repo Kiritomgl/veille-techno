@@ -1,0 +1,18 @@
+{
+  "name": "veille-techno",
+  "version": "1.0.0",
+  "description": "Veille techno cybersécurité & admin sys/réseau (IT-Connect + Korben), filtrée et déployée sur Vercel",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/dev-server.js",
+    "apercu": "node scripts/apercu.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1"
+  }
+}
