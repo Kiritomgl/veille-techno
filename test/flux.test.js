@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lireFlux, nettoyerLien, resumer, extraireCVE, recupererArticles } from '../lib/flux.js';
-import { construireRSS } from '../api/rss.js';
+import { lireFlux, nettoyerLien, resumer, extraireCVE, recupererArticles, fusionnerAvecPrecedent } from '../lib/flux.js';
+import { construireRSS, FLUX_RSS } from '../lib/rss.js';
 
 const FLUX = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
@@ -72,4 +72,27 @@ test('flux RSS fusionné : XML échappé', () => {
   const x = construireRSS([{ ...a, titre: 'A <b> & "c"' }], { selfUrl: 'https://x/api/rss', siteUrl: 'https://x/', titre: 'T' });
   assert.match(x, /<title>\[IT-Connect\] A &lt;b&gt; &amp; &quot;c&quot;<\/title>/);
   assert.ok(!x.includes('<script>'));
+});
+
+test('source en panne : ses articles de la version précédente sont repris et ré-analysés', () => {
+  const actuel = {
+    sources: [{ id: 'a', nom: 'A', ok: true, nb: 1, erreurs: [] }, { id: 'b', nom: 'B', ok: false, nb: 0, erreurs: ['HTTP 500'] }],
+    articles: [{ titre: 'Faille Proxmox', lien: 'https://a/1', date: '2026-12-17T10:00:00Z', source: 'A', categories: [], resume: '', cves: [], themes: ['cyber'], masque: false }],
+  };
+  const precedent = {
+    articles: [
+      { titre: 'Nouvelle version de Proxmox', lien: 'https://b/1', date: '2026-12-17T09:00:00Z', source: 'B', categories: [], resume: '', cves: [], themes: [], masque: true },
+      { titre: 'Doublon', lien: 'https://a/1', date: '2026-12-17T10:00:00Z', source: 'A', categories: [], resume: '', cves: [] },
+      { titre: 'Lien piégé', lien: 'javascript:alert(1)', source: 'B', categories: [], resume: '', cves: [] },
+    ],
+  };
+  const r = fusionnerAvecPrecedent(actuel, precedent);
+  assert.deepEqual(r.articles.map((a) => a.lien), ['https://a/1', 'https://b/1']);
+  assert.equal(r.articles[1].masque, false, 'ré-analysé avec le filtre actuel');
+  assert.equal(r.sources[1].nbRepris, 1);
+  assert.equal(fusionnerAvecPrecedent(actuel, null), actuel, 'sans version précédente : inchangé');
+});
+
+test('flux RSS générés : un par thème + patch + tout', () => {
+  assert.deepEqual(FLUX_RSS.map((f) => f.fichier), ['rss.xml', 'rss-cyber.xml', 'rss-admin.xml', 'rss-materiel.xml', 'rss-patch.xml', 'rss-tout.xml']);
 });

@@ -1,14 +1,15 @@
 {
   "name": "veille-techno",
   "version": "1.0.0",
-  "description": "Veille techno cybersécurité & admin sys/réseau (IT-Connect + Korben), filtrée et déployée sur Vercel",
+  "description": "Veille techno cybersécurité & admin sys/réseau (IT-Connect + Korben), filtrée, générée par GitHub Actions et publiée sur GitHub Pages",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "dev": "node scripts/dev-server.js",
+    "generer": "node scripts/generer.js",
+    "dev": "node scripts/generer.js && node scripts/dev-server.js",
     "apercu": "node scripts/apercu.js",
     "test": "node --test"
   },

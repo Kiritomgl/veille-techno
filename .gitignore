@@ -3,3 +3,6 @@ node_modules/
 .env*
 *.log
 .DS_Store
+# Fichiers générés par scripts/generer.js (GitHub Actions)
+public/data/
+public/rss*.xml

@@ -75,6 +75,14 @@ const fmtHeure = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-
 const fmtJour = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 const fmtCourt = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
 
+function depuis(t) {
+  const min = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (min < 1) return "à l'instant";
+  if (min < 60) return `il y a ${min} min`;
+  const h = Math.floor(min / 60);
+  return h < 24 ? `il y a ${h} h` : `le ${fmtCourt.format(new Date(t))}`;
+}
+
 function libelleJour(d) {
   const debut = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const ecart = Math.round((debut(new Date()) - debut(d)) / 86400000);
@@ -235,11 +243,13 @@ function rendreStatut() {
       ` nouveau${nouveaux > 1 ? 'x' : ''} depuis ta visite du ${fmtCourt.format(new Date(visitePrecedente))} à ${fmtHeure.format(new Date(visitePrecedente))}`,
     );
   }
+  if (etat.genereLe) s.append(` · mis à jour ${depuis(etat.genereLe)}`);
   const enPanne = etat.sources.filter((x) => !x.ok).map((x) => x.nom);
   const partiel = etat.sources.filter((x) => x.ok && x.erreurs?.length).map((x) => x.nom);
   const msg = [
     enPanne.length ? `Indisponible : ${enPanne.join(', ')}` : '',
     partiel.length ? `Partiel : ${partiel.join(', ')}` : '',
+    etat.sources.some((x) => x.nbRepris) ? 'articles de la dernière mise à jour réussie affichés' : '',
   ].filter(Boolean).join(' · ');
   $('alertes-sources').hidden = !msg;
   $('alertes-sources').textContent = msg;
@@ -257,10 +267,13 @@ async function charger() {
   bouton.disabled = true;
   bouton.setAttribute('aria-busy', 'true');
   try {
-    const rep = await fetch('/api/articles', { headers: { Accept: 'application/json' } });
+    // Fichier statique régénéré toutes les 30 min par GitHub Actions.
+    // « no-cache » : le navigateur revérifie auprès du serveur à chaque Actualiser.
+    const rep = await fetch('data/articles.json', { cache: 'no-cache', headers: { Accept: 'application/json' } });
     const donnees = await rep.json();
     if (!rep.ok || !Array.isArray(donnees.articles)) throw new Error(donnees.erreur || `HTTP ${rep.status}`);
     etat.sources = donnees.sources ?? [];
+    etat.genereLe = Date.parse(donnees.genereLe) || null;
     etat.articles = donnees.articles.map((a) => ({
       ...a,
       themes: Array.isArray(a.themes) ? a.themes : [],

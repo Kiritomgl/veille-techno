@@ -1,0 +1,66 @@
+# Génère la veille (JSON + flux RSS) et publie le site sur GitHub Pages.
+name: Veille
+
+on:
+  schedule:
+    # Toutes les 30 min, à hh:07 et hh:37 (on évite hh:00, l'heure où GitHub est le plus chargé).
+    # Attention : GitHub peut décaler l'exécution de quelques minutes.
+    - cron: '7,37 * * * *'
+  push:
+    branches: [main] # à chaque modification du code (ex. du filtre)
+  workflow_dispatch: # bouton « Run workflow » dans l'onglet Actions
+
+# Moindre privilège : par défaut, le workflow ne peut que LIRE le dépôt.
+permissions:
+  contents: read
+
+# Jamais deux publications en même temps ; on n'annule pas celle en cours.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  generer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Actions épinglées par SHA (et non par étiquette, qui peut être déplacée) :
+      # protection contre une attaque de la chaîne d'approvisionnement.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # le jeton GitHub n'est pas laissé sur le disque
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer les dépendances (versions exactes du package-lock.json)
+        run: npm ci
+
+      - name: Tests du filtre
+        run: npm test
+
+      - name: Télécharger et filtrer les flux
+        run: node scripts/generer.js
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: public
+
+  publier:
+    needs: generer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Seul ce job a le droit de publier sur Pages.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - id: deploiement
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

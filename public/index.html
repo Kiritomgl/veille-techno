@@ -2,6 +2,9 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
+  <!-- GitHub Pages ne permet pas d'ajouter des en-têtes HTTP : la CSP est donc ici. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Ma veille techno</title>
   <meta name="description" content="Veille cybersécurité et admin sys & réseau : IT-Connect et Korben, filtrés.">
@@ -12,12 +15,12 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Veille">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="alternate" type="application/rss+xml" title="Ma veille techno" href="/api/rss">
-  <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" title="Ma veille techno" href="rss.xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
 </head>
 <body>
   <header class="entete">
@@ -53,7 +56,7 @@
   <main id="liste" aria-live="polite"></main>
 
   <footer class="pied">
-    Sources : IT-Connect, Korben · <a href="/api/rss">Flux RSS</a> · <a href="/api/rss?theme=cyber">RSS cyber</a>
+    Sources : IT-Connect, Korben · <a href="rss.xml">Flux RSS</a> · <a href="rss-patch.xml">RSS à patcher</a> · <a href="rss-cyber.xml">RSS cyber</a>
   </footer>
 </body>
 </html>
