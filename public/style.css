@@ -151,7 +151,7 @@ h1 { margin: 0; font-size: 30px; letter-spacing: -.02em; }
 .tag.cyber { color: var(--cyber); background: color-mix(in srgb, var(--cyber) 14%, transparent); }
 .tag.admin { color: var(--admin); background: color-mix(in srgb, var(--admin) 14%, transparent); }
 .tag.materiel { color: var(--materiel); background: color-mix(in srgb, var(--materiel) 14%, transparent); }
-.tag.patch { color: #fff; background: var(--rouge); }
+.tag.apatcher { color: #fff; background: var(--rouge); }
 a.tag.cve { position: relative; z-index: 1; text-decoration: none; font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--rouge); background: var(--rouge-fond); }
 .raison { margin: 6px 0 0; font-size: 12.5px; color: var(--rouge); }
 

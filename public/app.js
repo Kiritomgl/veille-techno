@@ -168,7 +168,7 @@ function carte(a) {
   );
 
   const tags = el('div', { className: 'tags' });
-  if (a.aPatcher) tags.append(el('span', { className: 'tag patch' }, 'À patcher'));
+  if (a.aPatcher) tags.append(el('span', { className: 'tag apatcher' }, 'À patcher'));
   for (const t of a.themes) tags.append(el('span', { className: `tag ${t}` }, LABELS[t] ?? t));
   for (const cve of a.cves.slice(0, 4)) {
     if (!/^CVE-\d{4}-\d{4,7}$/.test(cve)) continue;

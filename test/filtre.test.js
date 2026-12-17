@@ -89,3 +89,20 @@ test('À patcher : seulement pour un article cyber', () => {
   assert.equal(analyser({ titre: 'Proxmox 9 : mise à jour critique du noyau' }).aPatcher, false);
   assert.equal(analyser({ titre: 'Un guide sur la sécurité de vos mots de passe' }).aPatcher, false);
 });
+
+// --- Cas trouvés sur les vrais flux ----------------------------------------
+test('Korben : "linux-open-source/logiciels-libres" -> seule la sous-rubrique compte', () => {
+  masque({ titre: 'WeftCut - Comment déléguer votre montage vidéo à l\'IA', categories: ['linux-open-source/logiciels-libres', 'IA'] });
+  masque({ titre: 'Korben News Tab', categories: ['reseaux-internet/navigateurs', 'Firefox'] });
+  garde({ titre: 'Un outil sympa', categories: ['linux-open-source/administration-systeme', 'reseaux-internet/securite-reseau'] });
+});
+
+test('espaces et tirets interchangeables (catégories Korben)', () => {
+  assert.equal(analyser({ titre: 'GTA VI - une actrice primée', categories: ['jeux-video'] }).raison, 'Jeu vidéo / émulation');
+  masque({ titre: 'Tesla - la conduite autonome a son feu vert', categories: ['transports/securite-routiere', 'sécurité automobile'] });
+  assert.ok(analyser({ titre: 'Le WiFi 7 expliqué' }).themes.includes('admin'));
+});
+
+test('Secure Boot / UEFI : gardé', () => {
+  garde({ titre: 'Hiren’s BootCD PE 2.0.0 : Secure Boot, pilotes, 102 outils…', categories: ['Logiciel - OS', 'UEFI'] });
+});
