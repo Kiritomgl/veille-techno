@@ -175,6 +175,22 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 @media (hover: hover) { .bouton-icone:hover { border-color: var(--signal); color: var(--signal); } }
 .bouton-icone:active { background: var(--signal); color: var(--sur-signal); }
 .bouton-icone:disabled { cursor: progress; }
+/* Bouton du mode d'animation 3D : icône + libellé court (AUTO / PLEINE / FIGÉE) */
+.bouton-anim {
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  height: 2.5rem; padding: 0 0.7rem;
+  background: color-mix(in oklab, var(--fond) 50%, transparent);
+  border: 1px solid var(--trait-fort);
+  font: 500 var(--step--2) / 1 var(--mono); letter-spacing: 0.08em;
+  transition: border-color 0.2s, color 0.2s;
+}
+.bouton-anim svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; }
+@media (hover: hover) { .bouton-anim:hover { border-color: var(--signal); color: var(--signal); } }
+.bouton-anim:active { background: var(--signal); color: var(--sur-signal); }
+@media (prefers-reduced-motion: no-preference) {
+  .bouton-anim svg path { transform-origin: 12px 12px; }
+}
+@media (max-width: 26rem) { .bouton-anim span { display: none; } .bouton-anim { width: 2.5rem; justify-content: center; padding: 0; } }
 @media (prefers-reduced-motion: no-preference) {
   .actualiser[aria-busy='true'] svg { animation: tourne 0.9s linear infinite; }
 }

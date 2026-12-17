@@ -33,7 +33,16 @@ const PALETTES = {
 
 // ---------------------------------------------------------------- état partagé hors React
 // (lu dans useFrame à chaque image : aucun re-rendu React pendant l'animation)
-const entree = { px: 0, py: 0, defile: 0, hauteurEntete: 600 };
+const entree = { px: 0, py: 0, defile: 0, hauteurEntete: 600, t: 0, vitesse: 1, parallaxe: 1 };
+// Vitesse de la scène selon le mode d'animation : pleine, douce (système qui demande de
+// réduire les animations) ou figée. La parallaxe liée au défilement n'existe qu'en mode plein.
+const MODES = { plein: { vitesse: 1, parallaxe: 1 }, doux: { vitesse: 0.35, parallaxe: 0 }, fige: { vitesse: 0, parallaxe: 0 } };
+
+/** Avance le « temps de la scène » : premier composant du Canvas, donc mis à jour en premier. */
+function Temps() {
+  useFrame((_, delta) => { entree.t += Math.min(delta, 0.1) * entree.vitesse; });
+  return null;
+}
 function suivrePointeur(e) {
   entree.px = (e.clientX / innerWidth) * 2 - 1;
   entree.py = (e.clientY / innerHeight) * 2 - 1;
@@ -134,14 +143,15 @@ function Reseau({ nbNoeuds, nbPaquets, palette, partAlerte }) {
   useFrame((state, delta) => {
     const g = groupe.current;
     // Rotation continue + rotation liée au défilement : le réseau défile en profondeur.
-    const d = entree.defile / innerHeight;
-    g.rotation.y += delta * 0.02;
+    const dt = delta * entree.vitesse;
+    const d = (entree.defile / innerHeight) * entree.parallaxe;
+    g.rotation.y += dt * 0.02;
     g.rotation.x = THREE.MathUtils.damp(g.rotation.x, d * 0.12, 4, delta);
     g.position.y = THREE.MathUtils.damp(g.position.y, Math.sin(d * 0.35) * 0.6, 4, delta);
 
     paquets.forEach((p, i) => {
       const a = noeuds[p.de], b = noeuds[p.vers];
-      p.s += (delta * p.vitesse) / Math.max(a.distanceTo(b), 0.5);
+      p.s += (dt * p.vitesse) / Math.max(a.distanceTo(b), 0.5);
       if (p.s >= 1) {
         const choix = voisins[p.vers].filter((v) => v !== p.de);
         const suivant = choix.length ? choix[Math.floor(Math.random() * choix.length)] : p.de;
@@ -194,8 +204,8 @@ function Particules({ nombre, palette }) {
     return p;
   }, [nombre]);
   useFrame((state, delta) => {
-    const d = entree.defile / innerHeight;
-    ref.current.rotation.y -= delta * 0.008;
+    const d = (entree.defile / innerHeight) * entree.parallaxe;
+    ref.current.rotation.y -= delta * entree.vitesse * 0.008;
     // Parallaxe : le champ tourne avec le défilement (sans fin, donc sans saut).
     ref.current.rotation.x = THREE.MathUtils.damp(ref.current.rotation.x, d * 0.09, 5, delta);
   });
@@ -249,7 +259,8 @@ function Noyau({ kev, ouverts, palette, fige, bloom }) {
   );
 
   useFrame((state, delta) => {
-    const t = state.clock.elapsedTime;
+    const t = entree.t;
+    const dt = delta * entree.vitesse;
     const { width: W, height: H } = taille;
     // Place le noyau dans l'en-tête (en pixels), puis le fait monter avec la page.
     const large = W >= 768;
@@ -264,10 +275,10 @@ function Noyau({ kev, ouverts, palette, fige, bloom }) {
 
     const g = groupe.current;
     if (!fige) {
-      g.rotation.y += delta * 0.12;
-      g.rotation.x = THREE.MathUtils.damp(g.rotation.x, entree.py * 0.25 + entree.defile / H * 0.6, 3, delta);
-      coque.current.rotation.x -= delta * 0.05;
-      anneaux.current.rotation.z += delta * 0.3;
+      g.rotation.y += dt * 0.12;
+      g.rotation.x = THREE.MathUtils.damp(g.rotation.x, (entree.py * 0.25 + (entree.defile / H) * 0.6) * entree.parallaxe, 3, delta);
+      coque.current.rotation.x -= dt * 0.05;
+      anneaux.current.rotation.z += dt * 0.3;
     }
     // Battement doux et continu (plus d'impulsion brutale) : une onde lissée, puissance 3.
     const onde = 0.5 + 0.5 * Math.sin(t * frequence * Math.PI * 2);
@@ -282,7 +293,7 @@ function Noyau({ kev, ouverts, palette, fige, bloom }) {
       if (m) {
         const ang = o.phase + t * o.vitesse;
         m.position.set(Math.cos(ang) * o.rayon, 0, Math.sin(ang) * o.rayon);
-        m.rotation.y += delta * 2;
+        m.rotation.y += dt * 2;
       }
     });
   });
@@ -338,23 +349,29 @@ function Camera({ fige }) {
     if (fige) return;
     const c = state.camera;
     // Léger suivi du doigt / de la souris + lente respiration : la scène n'est jamais figée.
-    const t = state.clock.elapsedTime;
-    c.position.x = THREE.MathUtils.damp(c.position.x, entree.px * 0.35 + Math.sin(t * 0.07) * 0.25, 2.5, delta);
-    c.position.y = THREE.MathUtils.damp(c.position.y, -entree.py * 0.2 + Math.cos(t * 0.05) * 0.15, 2.5, delta);
+    const t = entree.t;
+    const k = entree.parallaxe; // le suivi de la souris n'existe qu'en mode plein
+    c.position.x = THREE.MathUtils.damp(c.position.x, entree.px * 0.35 * k + Math.sin(t * 0.07) * 0.25, 2.5, delta);
+    c.position.y = THREE.MathUtils.damp(c.position.y, -entree.py * 0.2 * k + Math.cos(t * 0.05) * 0.15, 2.5, delta);
     c.lookAt(0, 0, 0);
   });
   return null;
 }
 
 // ---------------------------------------------------------------- la scène
-export default function Fond3D({ kev, ouverts, theme }) {
+export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
   const reduit = useMedia('(prefers-reduced-motion: reduce)');
   const mobile = useMedia('(pointer: coarse), (max-width: 47.99rem)');
   const actif = useOngletActif();
   const palette = PALETTES[theme] ?? PALETTES.sombre;
-  const anime = actif && !reduit;
+  // « auto » : suit le système. S'il demande de réduire les animations (réglage Windows
+  // « Effets d'animation » coupé, par exemple), on ralentit au lieu de tout figer.
+  const mode = animation === 'auto' ? (reduit ? 'doux' : 'plein') : animation;
+  const fige = mode === 'fige';
+  const anime = actif && !fige;
+  Object.assign(entree, MODES[mode] ?? MODES.plein);
   // Vrai bloom : seulement sur ordinateur, en thème sombre (sur fond clair, une lueur salit l'image).
-  const bloom = !mobile && !reduit && theme === 'sombre';
+  const bloom = !mobile && theme === 'sombre';
   const partAlerte = Math.min(kev / 30, 0.5); // jusqu'à la moitié des paquets en orange
 
   const color1 = useMemo(
@@ -382,8 +399,8 @@ export default function Fond3D({ kev, ouverts, theme }) {
         <ShaderGradientCanvas pointerEvents="none" pixelDensity={mobile ? 0.75 : 1} fov={45} lazyLoad={false} powerPreference="low-power">
           <ShaderGradient
             control="props" type="waterPlane"
-            animate={anime ? 'on' : 'off'} uTime={reduit ? 2 : 0}
-            uSpeed={0.1} uStrength={1.8} uDensity={1.3} uFrequency={5.5} uAmplitude={0}
+            animate={anime ? 'on' : 'off'} uTime={fige ? 2 : 0}
+            uSpeed={mode === 'doux' ? 0.04 : 0.1} uStrength={1.8} uDensity={1.3} uFrequency={5.5} uAmplitude={0}
             color1={color1} color2={palette.fond.color2} color3={palette.fond.color3}
             brightness={palette.fond.brightness} reflection={0.1}
             positionX={0} positionY={0} positionZ={0} rotationX={50} rotationY={0} rotationZ={-60}
@@ -400,10 +417,11 @@ export default function Fond3D({ kev, ouverts, theme }) {
           gl={{ antialias: !bloom, alpha: true, powerPreference: 'high-performance' }}
           style={{ pointerEvents: 'none' }}
         >
-          <Camera fige={reduit} />
+          <Temps />
+          <Camera fige={fige} />
           <Particules nombre={mobile ? 700 : 1600} palette={palette} />
           <Reseau nbNoeuds={mobile ? 46 : 80} nbPaquets={mobile ? 22 : 48} palette={palette} partAlerte={partAlerte} />
-          <Noyau kev={kev} ouverts={ouverts} palette={palette} fige={reduit} bloom={bloom} />
+          <Noyau kev={kev} ouverts={ouverts} palette={palette} fige={fige} bloom={bloom} />
           {bloom && (
             <EffectComposer multisampling={4}>
               <Bloom intensity={0.85} luminanceThreshold={0.15} luminanceSmoothing={0.35} mipmapBlur radius={0.7} />

@@ -35,7 +35,20 @@ const IconeLune = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" /></svg>
 );
 
-export default function Console({ donnees, comptes, nouveaux, ouverts, chargement, erreur, onActualiser, theme, onTheme }) {
+const LIBELLES_ANIMATION = {
+  auto: ['AUTO', "Animation 3D : automatique (suit le réglage du système). Cliquer pour la forcer en pleine vitesse"],
+  plein: ['PLEINE', 'Animation 3D : pleine vitesse. Cliquer pour la figer'],
+  fige: ['FIGÉE', "Animation 3D : figée. Cliquer pour revenir en automatique"],
+};
+const IconeAnimation = ({ mode }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    {mode === 'fige'
+      ? <><path d="M9 6v12" /><path d="M15 6v12" /></>
+      : <><circle cx="12" cy="12" r="3" /><path d="M12 3a9 9 0 0 1 9 9" /><path d="M12 21a9 9 0 0 1-9-9" /></>}
+  </svg>
+);
+
+export default function Console({ donnees, comptes, nouveaux, ouverts, chargement, erreur, onActualiser, theme, onTheme, animation, onAnimation }) {
   const { sources, genereLe, articles } = donnees;
   const pret = articles.length > 0;
   const enLigne = sources.filter((s) => s.ok).length;
@@ -61,6 +74,13 @@ export default function Console({ donnees, comptes, nouveaux, ouverts, chargemen
           <Horloge />
         </span>
         <div className="console-actions">
+          {animation && (
+            <button type="button" className="bouton-anim" onClick={onAnimation}
+              title={LIBELLES_ANIMATION[animation][1]} aria-label={LIBELLES_ANIMATION[animation][1]}>
+              <IconeAnimation mode={animation} />
+              <span>{LIBELLES_ANIMATION[animation][0]}</span>
+            </button>
+          )}
           <button type="button" className="bouton-icone" onClick={onTheme}
             aria-label={theme === 'sombre' ? 'Passer en thème clair' : 'Passer en thème sombre'}>
             {theme === 'sombre' ? <IconeSoleil /> : <IconeLune />}

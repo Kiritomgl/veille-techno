@@ -1,7 +1,7 @@
 // Tout ce qui est mémorisé sur l'appareil (localStorage).
 import { useCallback, useState } from 'react';
 
-export const CLES = { lus: 'veille.lus', visite: 'veille.derniereVisite', theme: 'veille.theme' };
+export const CLES = { lus: 'veille.lus', visite: 'veille.derniereVisite', theme: 'veille.theme', animation: 'veille.animation' };
 const DUREE_LUS = 90 * 24 * 3600 * 1000; // on oublie les « lus » de plus de 90 jours
 
 function lireJSON(cle, defaut) {
@@ -48,4 +48,20 @@ export function useTheme() {
     });
   }, []);
   return [theme, basculer];
+}
+
+/** Mode d'animation de la 3D : auto (suit le système) → pleine → figée → auto… */
+const ANIMATIONS = ['auto', 'plein', 'fige'];
+export function useAnimation() {
+  const [mode, setMode] = useState(() => {
+    try { const m = localStorage.getItem(CLES.animation); return ANIMATIONS.includes(m) ? m : 'auto'; } catch { return 'auto'; }
+  });
+  const suivant = useCallback(() => {
+    setMode((m) => {
+      const n = ANIMATIONS[(ANIMATIONS.indexOf(m) + 1) % ANIMATIONS.length];
+      ecrire(CLES.animation, n);
+      return n;
+    });
+  }, []);
+  return [mode, suivant];
 }

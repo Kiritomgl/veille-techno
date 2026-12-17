@@ -1,8 +1,8 @@
 // SÉCURITÉ : React échappe tout le texte qu'il affiche. On n'utilise JAMAIS
 // dangerouslySetInnerHTML (l'équivalent React d'innerHTML), et les liens passent par urlSure().
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { compter, filtrer, incidents, preparerDonnees } from './logique.js';
-import { noterVisite, useLus, useTheme, visitePrecedente } from './stockage.js';
+import { noterVisite, useAnimation, useLus, useTheme, visitePrecedente } from './stockage.js';
 import Console from './composants/Console.jsx';
 import Incidents from './composants/Incidents.jsx';
 import Filtres from './composants/Filtres.jsx';
@@ -13,6 +13,23 @@ import Pied from './composants/Pied.jsx';
 // tout de suite, même sur une connexion lente.
 const Fond3D = lazy(() => import('./composants/Fond3D.jsx'));
 
+/** WebGL disponible ? (désactivé si l'accélération matérielle est coupée ou le pilote trop vieux) */
+function webglDisponible() {
+  try {
+    const c = document.createElement('canvas');
+    return Boolean(c.getContext('webgl2') || c.getContext('webgl'));
+  } catch { return false; }
+}
+const WEBGL = webglDisponible();
+
+/** Garde-fou : si la 3D plante, on l'abandonne sans emporter le reste de la page. */
+class GardeFou extends Component {
+  state = { panne: false };
+  static getDerivedStateFromError() { return { panne: true }; }
+  componentDidCatch(err) { console.warn('3D désactivée :', err?.message); }
+  render() { return this.state.panne ? null : this.props.children; }
+}
+
 const VIDE = { articles: [], sources: [], cves: {}, genereLe: null };
 
 export default function App() {
@@ -22,6 +39,7 @@ export default function App() {
   const [filtres, setFiltres] = useState({ theme: 'tout', sources: new Set(), recherche: '', nonLus: false, masques: false });
   const { estLu, marquerLu } = useLus();
   const [theme, basculerTheme] = useTheme();
+  const [animation, changerAnimation] = useAnimation();
 
   const charger = useCallback(async () => {
     setChargement(true);
@@ -61,9 +79,13 @@ export default function App() {
 
   return (
     <>
-      <Suspense fallback={null}>
-        <Fond3D kev={comptes.kev} ouverts={ouverts.length} theme={theme} />
-      </Suspense>
+      {WEBGL && (
+        <GardeFou>
+          <Suspense fallback={null}>
+            <Fond3D kev={comptes.kev} ouverts={ouverts.length} theme={theme} animation={animation} />
+          </Suspense>
+        </GardeFou>
+      )}
       <a className="evitement" href="#journal">Aller au journal</a>
       <Console
         donnees={donnees}
@@ -75,6 +97,8 @@ export default function App() {
         onActualiser={charger}
         theme={theme}
         onTheme={basculerTheme}
+        animation={WEBGL ? animation : null}
+        onAnimation={changerAnimation}
       />
       <main id="journal">
         <Incidents liste={ouverts.slice(0, 3)} total={ouverts.length} cves={donnees.cves} onLu={marquerLu} />
