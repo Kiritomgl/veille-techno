@@ -2,6 +2,10 @@
 
 Veille **cybersécurité** et **admin sys & réseau** (BTS SIO SISR) : agrège IT-Connect et Korben, filtre le bruit (jeux, promos, gadgets, sponso) et met en avant les failles **à patcher**.
 
+🌐 **En ligne :** https://veille-techno-two.vercel.app · RSS : [/api/rss](https://veille-techno-two.vercel.app/api/rss) · [/api/rss?theme=cyber](https://veille-techno-two.vercel.app/api/rss?theme=cyber)
+
+Déploiement : chaque `git push` sur `main` redéploie automatiquement le site sur Vercel.
+
 ## Structure
 
 ```
