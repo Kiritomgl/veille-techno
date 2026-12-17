@@ -1,11 +1,7 @@
 // En-tête « console de supervision » : fond 3D, gros compteurs, état des sources.
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { depuis, heure, jourCourt } from '../logique.js';
 import { visitePrecedente } from '../stockage.js';
-
-// La scène 3D (three.js, ~1 Mo) est chargée À PART, après la liste : le journal
-// s'affiche tout de suite, même sur une connexion lente.
-const Scene3D = lazy(() => import('./Scene3D.jsx'));
 
 function Horloge() {
   const [t, setT] = useState(() => new Date());
@@ -55,11 +51,6 @@ export default function Console({ donnees, comptes, nouveaux, ouverts, chargemen
 
   return (
     <header className="console">
-      <div className="console-3d" aria-hidden="true">
-        <Suspense fallback={null}>
-          <Scene3D kev={kev ?? 0} ouverts={ouverts} theme={theme} />
-        </Suspense>
-      </div>
       <div className="console-voile" aria-hidden="true" />
 
       <div className="console-barre">

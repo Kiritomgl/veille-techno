@@ -48,11 +48,14 @@ test/                          Tests (npm test)
 
 Direction « poste de supervision » (SOC) : fond noir vert, vert acide pour le signal « en direct », **orange réservé au danger** (failles exploitées, à patcher). Typographies IBM Plex Sans Condensed (titres) et IBM Plex Mono (données), hébergées sur le site.
 
-L'en-tête est une scène 3D chargée **après** le journal (fichier séparé) :
-- fond animé **ShaderGradient** (relief liquide très lent, qui se réchauffe avec le nombre de failles KEV) ;
-- **noyau de menace** en React Three Fiber : il bat plus vite et vire du vert à l'orange quand les failles KEV augmentent, et chaque faille « à patcher » non lue de la semaine est un satellite en orbite.
+Une scène 3D **fixe derrière toute la page** (fichier séparé, chargé après le journal), animée en continu :
+- fond **ShaderGradient** (relief liquide lent, qui se réchauffe avec le nombre de failles KEV) ;
+- **réseau de nœuds** (le parc) avec des paquets de données qui circulent de lien en lien, en orange en proportion des failles KEV ;
+- **champ de particules** en profondeur ; le défilement fait tourner le réseau et les particules (parallaxe) ;
+- **noyau de menace** dans l'en-tête : il bat plus vite et vire du vert à l'orange quand les failles KEV augmentent, et chaque faille « à patcher » non lue de la semaine est un satellite en orbite ;
+- **bloom** (vraie lueur, post-traitement) sur ordinateur en thème sombre uniquement ; sur mobile, une lueur simulée quasi gratuite.
 
-Économie de batterie : la 3D s'arrête quand l'en-tête n'est plus visible ou que l'onglet est en arrière-plan ; elle est figée si l'iPhone a activé « Réduire les animations ». Thème sombre par défaut, bouton soleil/lune pour le clair (mémorisé).
+Fluidité et batterie : la 3D ne s'arrête que si l'app passe en arrière-plan ; elle est figée si l'iPhone a activé « Réduire les animations ». Pas de flou d'arrière-plan (`backdrop-filter`) au-dessus de la 3D : il serait recalculé à chaque image. Thème sombre par défaut, bouton soleil/lune pour le clair (mémorisé).
 
 ## Commandes
 

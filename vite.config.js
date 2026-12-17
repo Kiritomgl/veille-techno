@@ -35,6 +35,6 @@ export default defineConfig({
     outDir: '../dist',
     emptyOutDir: true,
     target: 'es2022',
-    chunkSizeWarningLimit: 1200, // la scène 3D (three.js) est un morceau à part, chargé après la liste
+    chunkSizeWarningLimit: 1400, // la scène 3D (three.js) est un morceau à part, chargé après la liste
   },
 });

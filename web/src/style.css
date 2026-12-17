@@ -65,6 +65,7 @@
   --space-xl: clamp(3rem, 2.6rem + 2vw, 4.5rem);
 
   --marge: max(1rem, env(safe-area-inset-left), 4vw);
+  --voile: color-mix(in oklab, var(--fond) 80%, transparent); /* panneau de lecture posé sur la 3D */
   --colonne: 58rem;
   --courbe: cubic-bezier(0.2, 0.7, 0.1, 1);
 }
@@ -130,18 +131,15 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
   border-bottom: 1px solid var(--trait);
 }
 
-.console-3d { position: absolute; inset: 0; z-index: -2; }
-.scene, .scene-fond { position: absolute; inset: 0; }
-.scene-fond { opacity: 0; animation: apparait 1.6s 0.1s var(--courbe) forwards; }
-.scene-noyau {
-  position: absolute;
-  top: 0.5rem;
-  right: -24vw;
-  width: 96vw;
-  aspect-ratio: 1;
-  opacity: 0;
-  animation: apparait 1.2s 0.4s var(--courbe) forwards;
+/* Fond 3D fixe derrière toute la page. 100lvh (et non 100vh) : la hauteur ne change pas
+   quand la barre d'adresse de Safari se replie, donc pas de redimensionnement saccadé. */
+.fond3d {
+  position: fixed; left: 0; top: 0; z-index: -1;
+  width: 100%; height: 100lvh;
+  pointer-events: none;
+  opacity: 0; animation: apparait 1.4s 0.1s var(--courbe) forwards;
 }
+.fond3d-couche { position: absolute; inset: 0; }
 @keyframes apparait { to { opacity: 1; } }
 
 /* Voile : lignes de balayage d'écran + fondu vers le fond pour la lisibilité du texte. */
@@ -149,7 +147,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
   position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background:
     repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in oklab, var(--fond) 22%, transparent) 2px 3px),
-    linear-gradient(to top, var(--fond) 4%, color-mix(in oklab, var(--fond) 55%, transparent) 42%, transparent 75%),
+    linear-gradient(to top, color-mix(in oklab, var(--fond) 75%, transparent) 2%, color-mix(in oklab, var(--fond) 45%, transparent) 40%, transparent 75%),
     linear-gradient(to right, color-mix(in oklab, var(--fond) 55%, transparent), transparent 60%);
 }
 
@@ -240,7 +238,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .console-alerte { margin-top: 0.25rem; color: var(--alerte); }
 
 @media (min-width: 48rem) {
-  .scene-noyau { top: 50%; right: 0; width: min(54vw, 46rem); translate: 0 -50%; }
   .compteurs { grid-template-columns: repeat(4, 1fr); }
   .compteur { border-bottom: 0; border-right: 1px solid var(--trait); padding-left: var(--space-s); }
   .compteur:first-child { padding-left: 0; }
@@ -251,9 +248,13 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
    COLONNE PRINCIPALE
    ===================================================================== */
 main {
-  width: min(100% - 2 * var(--marge), var(--colonne));
+  width: min(100%, var(--colonne) + 2 * var(--space-l));
   margin-inline: auto;
-  padding-bottom: var(--space-xl);
+  padding: 1px var(--marge) var(--space-xl);
+  background: var(--voile);
+}
+@media (min-width: 62rem) {
+  main { padding-inline: var(--space-l); border-inline: 1px solid var(--trait); }
 }
 
 /* ---------------------------------------------------------------- incidents */
@@ -356,8 +357,9 @@ main {
   display: flex; align-items: center; gap: 0.75rem;
   padding: 0.75rem 0;
   font: 500 var(--step--2) / 1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase;
-  background: color-mix(in oklab, var(--fond) 84%, transparent);
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  /* Pas de backdrop-filter : avec une 3D animée derrière, le flou serait recalculé à chaque image. */
+  background: var(--fond);
+  margin-inline: -0.5rem; padding-inline: 0.5rem;
 }
 .jour-titre > span:first-child { color: var(--texte); }
 .jour-date { color: var(--doux); }
@@ -453,6 +455,7 @@ main {
    PIED DE PAGE
    ===================================================================== */
 .pied {
+  background: var(--voile);
   border-top: 1px solid var(--trait);
   padding: var(--space-l) var(--marge) calc(var(--space-l) + env(safe-area-inset-bottom));
   overflow: hidden;

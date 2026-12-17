@@ -1,6 +1,6 @@
 // SÉCURITÉ : React échappe tout le texte qu'il affiche. On n'utilise JAMAIS
 // dangerouslySetInnerHTML (l'équivalent React d'innerHTML), et les liens passent par urlSure().
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { compter, filtrer, incidents, preparerDonnees } from './logique.js';
 import { noterVisite, useLus, useTheme, visitePrecedente } from './stockage.js';
 import Console from './composants/Console.jsx';
@@ -8,6 +8,10 @@ import Incidents from './composants/Incidents.jsx';
 import Filtres from './composants/Filtres.jsx';
 import Journal from './composants/Journal.jsx';
 import Pied from './composants/Pied.jsx';
+
+// Le fond 3D (three.js) est chargé À PART, après le journal : la page s'affiche
+// tout de suite, même sur une connexion lente.
+const Fond3D = lazy(() => import('./composants/Fond3D.jsx'));
 
 const VIDE = { articles: [], sources: [], cves: {}, genereLe: null };
 
@@ -57,6 +61,9 @@ export default function App() {
 
   return (
     <>
+      <Suspense fallback={null}>
+        <Fond3D kev={comptes.kev} ouverts={ouverts.length} theme={theme} />
+      </Suspense>
       <a className="evitement" href="#journal">Aller au journal</a>
       <Console
         donnees={donnees}
