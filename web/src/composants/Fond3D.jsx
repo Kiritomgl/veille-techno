@@ -1,69 +1,38 @@
-// Fond 3D FIXE derrière toute la page, animé en continu (chargé à part, après le journal).
-//  - ShaderGradient : relief liquide très lent, qui se réchauffe avec le nombre de failles KEV ;
-//  - réseau de nœuds (le parc) avec des paquets de données qui circulent sur les liens ;
-//  - champ de particules en profondeur ;
-//  - « noyau de menace » dans l'en-tête : il bat plus vite et vire à l'orange avec les KEV,
-//    un satellite par faille à patcher non lue de la semaine.
-// Le défilement anime la scène (parallaxe, rotation du réseau) : elle ne s'arrête jamais
-// tant que la page est affichée ; seulement quand l'app passe en arrière-plan.
-// Bloom (vraie lueur, post-traitement) sur ordinateur uniquement ; sur mobile, lueur simulée.
+// Fond 3D FIXE derrière la page (chargé à part, après le journal) : une vue « depuis l'espace ».
+//  - la Terre (textures NASA) : face jour, face nuit avec les lumières des villes, reflets du
+//    soleil sur les océans, relief, nuages et halo d'atmosphère ;
+//  - des arcs d'attaque entre grandes villes : plus il y a de failles KEV, plus il y en a,
+//    et plus ils sont orange ;
+//  - un satellite réaliste en orbite par faille « à patcher » non lue de la semaine ;
+//  - un champ d'étoiles et la Lune au loin.
+// La qualité s'adapte à la machine (Moniteur) ; vrai bloom sur ordinateur uniquement.
 import * as THREE from 'three';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
-import { ShaderGradient, ShaderGradientCanvas } from '@shadergradient/react';
-
-// ShaderGradient 2.4 inclut un morceau de shader retiré des versions récentes de three.js.
-if (!('cube_uv_reflection_fragment' in THREE.ShaderChunk)) THREE.ShaderChunk.cube_uv_reflection_fragment = '';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const PALETTES = {
-  sombre: {
-    calme: '#c6ff3d', alerte: '#ff5a1f', reseau: '#7f9c86', particules: '#9fb8a6',
-    melange: THREE.AdditiveBlending, halo: 1,
-    fond: { color1: '#25361a', color2: '#0b0e0c', color3: '#14201b', brightness: 1 },
-    fondChaud: '#3a2414',
-  },
-  clair: {
-    calme: '#3d6a00', alerte: '#c2360a', reseau: '#6b7a6e', particules: '#7d8a80',
-    melange: THREE.NormalBlending, halo: 0.45,
-    fond: { color1: '#cfdcbc', color2: '#eceee7', color3: '#dfe3d6', brightness: 1.1 },
-    fondChaud: '#ecd3c0',
-  },
+  sombre: { calme: '#c6ff3d', alerte: '#ff5a1f', melange: THREE.AdditiveBlending, etoiles: true, atmosphere: 1 },
+  clair: { calme: '#3d6a00', alerte: '#c2360a', melange: THREE.NormalBlending, etoiles: false, atmosphere: 0.55 },
 };
+// Direction du soleil (repère de la scène) : il éclaire depuis la droite, la face gauche est
+// dans la nuit et laisse voir les villes illuminées.
+const SOLEIL = new THREE.Vector3(1, 0.35, 0.55).normalize();
+const INCLINAISON_TERRE = 23.44 * (Math.PI / 180);
+
+// Grandes villes (latitude, longitude) : départs et arrivées des arcs.
+const VILLES = [
+  [48.86, 2.35], [51.51, -0.13], [52.52, 13.4], [40.42, -3.7], [41.9, 12.5], [59.33, 18.07],
+  [55.76, 37.62], [50.45, 30.52], [40.71, -74.0], [37.77, -122.42], [41.88, -87.63], [43.65, -79.38],
+  [19.43, -99.13], [-23.55, -46.63], [-34.6, -58.38], [4.71, -74.07], [6.52, 3.38], [30.04, 31.24],
+  [-26.2, 28.05], [25.2, 55.27], [28.61, 77.21], [19.08, 72.88], [1.35, 103.82], [39.9, 116.4],
+  [31.23, 121.47], [37.57, 126.98], [35.68, 139.69], [-33.87, 151.21], [22.32, 114.17], [13.75, 100.5],
+];
 
 // ---------------------------------------------------------------- état partagé hors React
-// (lu dans useFrame à chaque image : aucun re-rendu React pendant l'animation)
 const entree = { px: 0, py: 0, defile: 0, hauteurEntete: 600, t: 0, vitesse: 1, parallaxe: 1 };
-// Vitesse de la scène selon le mode d'animation : pleine, douce (système qui demande de
-// réduire les animations) ou figée. La parallaxe liée au défilement n'existe qu'en mode plein.
 const MODES = { plein: { vitesse: 1, parallaxe: 1 }, doux: { vitesse: 0.35, parallaxe: 0 }, fige: { vitesse: 0, parallaxe: 0 } };
-
-/**
- * Qualité adaptative : mesure les images par seconde (par fenêtres de 1,5 s).
- * Sous 50 i/s, on baisse d'un cran ; jamais de remontée (évite les va-et-vient).
- * Une scène trop lourde fait attendre le navigateur, et le défilement devient lent.
- */
-function Moniteur({ qualite, onBaisse }) {
-  const mesure = useRef({ images: 0, debut: 0, ignore: 2 });
-  useFrame((state) => {
-    const m = mesure.current;
-    const maintenant = state.clock.elapsedTime;
-    if (!m.debut) m.debut = maintenant;
-    m.images++;
-    if (maintenant - m.debut < 1.5) return;
-    const fps = m.images / (maintenant - m.debut);
-    m.images = 0; m.debut = maintenant;
-    if (m.ignore > 0) { m.ignore--; return; } // les premières secondes (chargement) ne comptent pas
-    if (fps < 50 && qualite > 0) { m.ignore = 1; onBaisse(); }
-  });
-  return null;
-}
-
-/** Avance le « temps de la scène » : premier composant du Canvas, donc mis à jour en premier. */
-function Temps() {
-  useFrame((_, delta) => { entree.t += Math.min(delta, 0.1) * entree.vitesse; });
-  return null;
-}
 function suivrePointeur(e) {
   entree.px = (e.clientX / innerWidth) * 2 - 1;
   entree.py = (e.clientY / innerHeight) * 2 - 1;
@@ -71,7 +40,6 @@ function suivrePointeur(e) {
 function suivreDefilement() { entree.defile = scrollY; }
 function mesurerEntete() { entree.hauteurEntete = document.querySelector('.console')?.offsetHeight || innerHeight * 0.85; }
 
-// Générateur aléatoire « à graine » : le réseau a toujours la même forme.
 function aleatoire(graine) {
   return () => {
     graine |= 0; graine = (graine + 0x6d2b79f5) | 0;
@@ -81,8 +49,12 @@ function aleatoire(graine) {
   };
 }
 
-/** Lissage « doux » (début et fin lents) entre 0 et 1. */
-const doux = (x) => x * x * (3 - 2 * x);
+/** Point de la sphère de rayon r pour une latitude/longitude (même convention que SphereGeometry). */
+function surSphere(lat, lon, r = 1, cible = new THREE.Vector3()) {
+  const phi = ((lon + 180) / 360) * Math.PI * 2;
+  const theta = ((90 - lat) * Math.PI) / 180;
+  return cible.set(-Math.cos(phi) * Math.sin(theta) * r, Math.cos(theta) * r, Math.sin(phi) * Math.sin(theta) * r);
+}
 
 // ---------------------------------------------------------------- hooks
 function useMedia(requete) {
@@ -106,277 +78,438 @@ function useOngletActif() {
   return actif;
 }
 
-// ---------------------------------------------------------------- réseau de nœuds
-function Reseau({ nbNoeuds, nbPaquets, palette, partAlerte }) {
-  const groupe = useRef();
-  const paquetsGeo = useRef();
-
-  // Nœuds dans une coquille sphérique autour de la caméra, reliés à leurs 2 plus proches voisins.
-  const { noeuds, liens, voisins } = useMemo(() => {
-    const r = aleatoire(42);
-    const pos = [];
-    for (let i = 0; i < nbNoeuds; i++) {
-      const u = r() * 2 - 1, phi = r() * Math.PI * 2, rayon = 5 + r() * 5.5;
-      const s = Math.sqrt(1 - u * u);
-      pos.push(new THREE.Vector3(Math.cos(phi) * s * rayon, u * rayon * 0.8, Math.sin(phi) * s * rayon));
-    }
-    const cles = new Set();
-    const liens = [];
-    const voisins = pos.map(() => []);
-    pos.forEach((p, i) => {
-      pos.map((q, j) => [j, p.distanceToSquared(q)]).filter(([j]) => j !== i)
-        .sort((a, b) => a[1] - b[1]).slice(0, 2)
-        .forEach(([j]) => {
-          const cle = i < j ? `${i}-${j}` : `${j}-${i}`;
-          if (cles.has(cle)) return;
-          cles.add(cle);
-          liens.push([i, j]);
-          voisins[i].push(j);
-          voisins[j].push(i);
-        });
-    });
-    return { noeuds: pos, liens, voisins };
-  }, [nbNoeuds]);
-
-  const geoNoeuds = useMemo(() => new Float32Array(noeuds.flatMap((p) => [p.x, p.y, p.z])), [noeuds]);
-  const geoLiens = useMemo(
-    () => new Float32Array(liens.flatMap(([a, b]) => [noeuds[a].x, noeuds[a].y, noeuds[a].z, noeuds[b].x, noeuds[b].y, noeuds[b].z])),
-    [liens, noeuds],
-  );
-
-  // Paquets : ils se promènent de nœud en nœud le long des liens (marche aléatoire).
-  const paquets = useMemo(() => {
-    const r = aleatoire(7);
-    return Array.from({ length: nbPaquets }, () => {
-      const de = Math.floor(r() * noeuds.length);
-      return { de, vers: voisins[de][0], s: r(), vitesse: 0.9 + r() * 1.4 };
-    });
-  }, [nbPaquets, noeuds, voisins]);
-  const posPaquets = useMemo(() => new Float32Array(nbPaquets * 3), [nbPaquets]);
-  const couleursPaquets = useMemo(() => {
-    const c = new Float32Array(nbPaquets * 3);
-    const calme = new THREE.Color(palette.calme), alerte = new THREE.Color(palette.alerte);
-    for (let i = 0; i < nbPaquets; i++) (i / nbPaquets < partAlerte ? alerte : calme).toArray(c, i * 3);
-    return c;
-  }, [nbPaquets, palette, partAlerte]);
-
-  const tmp = useMemo(() => new THREE.Vector3(), []);
-  useFrame((state, delta) => {
-    const g = groupe.current;
-    // Rotation continue + rotation liée au défilement : le réseau défile en profondeur.
-    const dt = delta * entree.vitesse;
-    const d = (entree.defile / innerHeight) * entree.parallaxe;
-    g.rotation.y += dt * 0.02;
-    g.rotation.x = THREE.MathUtils.damp(g.rotation.x, d * 0.12, 10, delta);
-    g.position.y = THREE.MathUtils.damp(g.position.y, Math.sin(d * 0.35) * 0.6, 10, delta);
-
-    paquets.forEach((p, i) => {
-      const a = noeuds[p.de], b = noeuds[p.vers];
-      p.s += (dt * p.vitesse) / Math.max(a.distanceTo(b), 0.5);
-      if (p.s >= 1) {
-        const choix = voisins[p.vers].filter((v) => v !== p.de);
-        const suivant = choix.length ? choix[Math.floor(Math.random() * choix.length)] : p.de;
-        p.de = p.vers; p.vers = suivant; p.s = 0;
-      }
-      tmp.copy(noeuds[p.de]).lerp(noeuds[p.vers], doux(p.s)).toArray(posPaquets, i * 3);
-    });
-    paquetsGeo.current.attributes.position.needsUpdate = true;
-  });
-
-  const transparent = { transparent: true, depthWrite: false, blending: palette.melange, toneMapped: false };
-  return (
-    <group ref={groupe}>
-      <lineSegments>
-        <bufferGeometry><bufferAttribute attach="attributes-position" args={[geoLiens, 3]} /></bufferGeometry>
-        <lineBasicMaterial color={palette.reseau} opacity={0.22} {...transparent} />
-      </lineSegments>
-      <points>
-        <bufferGeometry><bufferAttribute attach="attributes-position" args={[geoNoeuds, 3]} /></bufferGeometry>
-        <pointsMaterial color={palette.reseau} size={0.09} sizeAttenuation opacity={0.9} {...transparent} />
-      </points>
-      {/* Lueur simulée (sans post-traitement) : même nœuds, plus gros, très transparents */}
-      <points>
-        <bufferGeometry><bufferAttribute attach="attributes-position" args={[geoNoeuds, 3]} /></bufferGeometry>
-        <pointsMaterial color={palette.calme} size={0.35} sizeAttenuation opacity={0.06 * palette.halo} {...transparent} />
-      </points>
-      <points>
-        <bufferGeometry ref={paquetsGeo}>
-          <bufferAttribute attach="attributes-position" args={[posPaquets, 3]} usage={THREE.DynamicDrawUsage} />
-          <bufferAttribute attach="attributes-color" args={[couleursPaquets, 3]} />
-        </bufferGeometry>
-        <pointsMaterial vertexColors size={0.12} sizeAttenuation opacity={1} {...transparent} />
-      </points>
-    </group>
-  );
+// ---------------------------------------------------------------- utilitaires de scène
+/** Avance le « temps de la scène » : premier composant du Canvas, donc mis à jour en premier. */
+function Temps() {
+  useFrame((_, delta) => { entree.t += Math.min(delta, 0.1) * entree.vitesse; });
+  return null;
 }
 
-// ---------------------------------------------------------------- particules
-function Particules({ nombre, palette }) {
+/** Qualité adaptative : sous 50 images/s, on baisse d'un cran (jamais de remontée). */
+function Moniteur({ qualite, onBaisse }) {
+  const mesure = useRef({ images: 0, debut: 0, ignore: 2 });
+  useFrame((state) => {
+    const m = mesure.current;
+    const maintenant = state.clock.elapsedTime;
+    if (!m.debut) m.debut = maintenant;
+    m.images++;
+    if (maintenant - m.debut < 1.5) return;
+    const fps = m.images / (maintenant - m.debut);
+    m.images = 0; m.debut = maintenant;
+    if (m.ignore > 0) { m.ignore--; return; }
+    if (fps < 50 && qualite > 0) { m.ignore = 1; onBaisse(); }
+  });
+  return null;
+}
+
+/** Reflets réalistes des métaux (satellites) : environnement « studio » calculé sur place, sans image externe. */
+function Environnement() {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = env;
+    return () => { scene.environment = null; env.dispose(); pmrem.dispose(); };
+  }, [gl, scene]);
+  return null;
+}
+
+function Camera({ fige }) {
+  useFrame((state, delta) => {
+    if (fige) return;
+    const c = state.camera;
+    const t = entree.t;
+    const k = entree.parallaxe;
+    c.position.x = THREE.MathUtils.damp(c.position.x, entree.px * 0.3 * k + Math.sin(t * 0.07) * 0.2, 2.5, delta);
+    c.position.y = THREE.MathUtils.damp(c.position.y, -entree.py * 0.18 * k + Math.cos(t * 0.05) * 0.12, 2.5, delta);
+    c.lookAt(0, 0, 0);
+  });
+  return null;
+}
+
+// ---------------------------------------------------------------- étoiles
+const etoilesVertex = /* glsl */ `
+  attribute float taille;
+  attribute vec3 teinte;
+  varying vec3 vTeinte;
+  varying float vScintille;
+  uniform float uTemps;
+  void main() {
+    vTeinte = teinte;
+    vScintille = 0.75 + 0.25 * sin(uTemps * (1.5 + taille) + position.x * 13.0);
+    gl_PointSize = taille;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const etoilesFragment = /* glsl */ `
+  varying vec3 vTeinte;
+  varying float vScintille;
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    float a = smoothstep(0.5, 0.0, d);
+    gl_FragColor = vec4(vTeinte * vScintille, a * a);
+  }`;
+
+function Etoiles({ nombre }) {
   const ref = useRef();
-  const positions = useMemo(() => {
-    const r = aleatoire(3);
-    const p = new Float32Array(nombre * 3);
-    // Répartis dans une boule autour de la caméra : en tournant, le champ ne se vide jamais.
+  const mat = useRef();
+  const { positions, tailles, teintes } = useMemo(() => {
+    const r = aleatoire(11);
+    const p = new Float32Array(nombre * 3), t = new Float32Array(nombre), c = new Float32Array(nombre * 3);
+    const couleurs = [new THREE.Color('#9bb0ff'), new THREE.Color('#cad7ff'), new THREE.Color('#fff4ea'), new THREE.Color('#ffd2a1'), new THREE.Color('#ffffff')];
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
     for (let i = 0; i < nombre; i++) {
-      const u = r() * 2 - 1, phi = r() * Math.PI * 2, rayon = 2 + Math.cbrt(r()) * 12;
-      const s = Math.sqrt(1 - u * u);
-      p.set([Math.cos(phi) * s * rayon, u * rayon, Math.sin(phi) * s * rayon + 3], i * 3);
+      surSphere(Math.asin(r() * 2 - 1) * (180 / Math.PI), r() * 360 - 180, 40).toArray(p, i * 3);
+      // Beaucoup de petites étoiles, quelques brillantes (comme dans le vrai ciel)
+      t[i] = (0.6 + Math.pow(r(), 6) * 3.2) * dpr;
+      couleurs[Math.floor(r() * couleurs.length)].clone().multiplyScalar(0.55 + r() * 0.45).toArray(c, i * 3);
     }
-    return p;
+    return { positions: p, tailles: t, teintes: c };
   }, [nombre]);
   useFrame((state, delta) => {
     const d = (entree.defile / innerHeight) * entree.parallaxe;
-    ref.current.rotation.y -= delta * entree.vitesse * 0.008;
-    // Parallaxe : le champ tourne avec le défilement (sans fin, donc sans saut).
-    ref.current.rotation.x = THREE.MathUtils.damp(ref.current.rotation.x, d * 0.09, 10, delta);
+    ref.current.rotation.y -= delta * entree.vitesse * 0.004;
+    ref.current.rotation.x = THREE.MathUtils.damp(ref.current.rotation.x, d * 0.05, 10, delta);
+    mat.current.uniforms.uTemps.value = entree.t;
   });
   return (
     <points ref={ref}>
-      <bufferGeometry><bufferAttribute attach="attributes-position" args={[positions, 3]} /></bufferGeometry>
-      <pointsMaterial color={palette.particules} size={0.028} sizeAttenuation opacity={0.55}
-        transparent depthWrite={false} blending={palette.melange} toneMapped={false} />
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+        <bufferAttribute attach="attributes-taille" args={[tailles, 1]} />
+        <bufferAttribute attach="attributes-teinte" args={[teintes, 3]} />
+      </bufferGeometry>
+      <shaderMaterial ref={mat} vertexShader={etoilesVertex} fragmentShader={etoilesFragment}
+        uniforms={{ uTemps: { value: 0 } }} transparent depthWrite={false} blending={THREE.AdditiveBlending} />
     </points>
   );
 }
 
-// ---------------------------------------------------------------- noyau
-function sphereFibonacci(n, rayon) {
-  const pos = new Float32Array(n * 3);
-  const or = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < n; i++) {
-    const y = 1 - (i / (n - 1)) * 2;
-    const r = Math.sqrt(1 - y * y);
-    pos.set([Math.cos(or * i) * r * rayon, y * rayon, Math.sin(or * i) * r * rayon], i * 3);
-  }
-  return pos;
-}
+// ---------------------------------------------------------------- la Terre
+const terreVertex = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormale;
+  varying vec3 vPosition;
+  void main() {
+    vUv = uv;
+    vNormale = normalize(mat3(modelMatrix) * normal);
+    vec4 monde = modelMatrix * vec4(position, 1.0);
+    vPosition = monde.xyz;
+    gl_Position = projectionMatrix * viewMatrix * monde;
+  }`;
+const terreFragment = /* glsl */ `
+  uniform sampler2D uJour;
+  uniform sampler2D uNuit;
+  uniform sampler2D uRelief;
+  uniform sampler2D uOcean;
+  uniform vec3 uSoleil;
+  varying vec2 vUv;
+  varying vec3 vNormale;
+  varying vec3 vPosition;
+  void main() {
+    vec3 N = normalize(vNormale);
+    // Relief (normal map) : repère tangent calculé à partir de la normale de la sphère.
+    vec3 T = normalize(cross(vec3(0.0, 1.0, 0.0), N) + vec3(1e-4, 0.0, 0.0));
+    vec3 B = cross(N, T);
+    vec3 nm = texture2D(uRelief, vUv).xyz * 2.0 - 1.0;
+    vec3 n = normalize(T * nm.x * 0.8 + B * nm.y * 0.8 + N * nm.z);
 
-function Noyau({ kev, ouverts, palette, fige, bloom }) {
-  const ancre = useRef();
-  const groupe = useRef();
-  const coque = useRef();
-  const coeur = useRef();
-  const halo = useRef();
-  const anneaux = useRef();
-  const satellites = useRef([]);
-  const viewport = useThree((s) => s.viewport);
-  const taille = useThree((s) => s.size);
+    float eclairage = dot(n, uSoleil);
+    float jour = smoothstep(-0.18, 0.22, dot(N, uSoleil)); // transition jour/nuit (crépuscule)
+    vec3 couleurJour = texture2D(uJour, vUv).rgb;
+    vec3 diffus = couleurJour * (max(eclairage, 0.0) * 1.15 + 0.015);
 
-  const intensite = Math.min(kev / 15, 1);
-  const couleur = useMemo(
-    () => new THREE.Color(palette.calme).lerp(new THREE.Color(palette.alerte), intensite),
-    [palette, intensite],
-  );
-  const frequence = 0.3 + intensite * 0.9; // battements par seconde
-  const points = useMemo(() => sphereFibonacci(720, 1.05), []);
-  const orbites = useMemo(
-    () => Array.from({ length: Math.min(ouverts, 12) }, (_, i) => ({
-      rayon: 1.65 + (i % 3) * 0.18,
-      vitesse: 0.22 + ((i * 37) % 10) / 45,
-      phase: i * 2.399,
-      inclinaison: [((i * 53) % 180) * (Math.PI / 180) * 0.6 - 0.5, 0, ((i * 29) % 90) * (Math.PI / 180) - 0.7],
-    })),
-    [ouverts],
-  );
+    // Reflet du soleil sur les océans uniquement (masque « ocean »).
+    vec3 V = normalize(cameraPosition - vPosition);
+    vec3 H = normalize(uSoleil + V);
+    float ocean = texture2D(uOcean, vUv).r;
+    vec3 reflet = vec3(1.0, 0.93, 0.8) * pow(max(dot(n, H), 0.0), 110.0) * ocean * 0.55 * jour;
+
+    // Lumières des villes, seulement sur la face nuit.
+    vec3 villes = texture2D(uNuit, vUv).rgb * vec3(1.0, 0.78, 0.5) * (1.0 - jour) * 1.8;
+
+    // Diffusion atmosphérique sur le bord (bleu côté jour, orangé au crépuscule).
+    float bord = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    float crepuscule = smoothstep(0.0, 0.35, jour) * (1.0 - smoothstep(0.35, 0.9, jour));
+    vec3 diffusion = mix(vec3(0.3, 0.55, 1.0), vec3(1.0, 0.55, 0.3), crepuscule * 0.35) * bord * jour;
+
+    gl_FragColor = vec4(diffus + reflet + villes + diffusion * 0.6, 1.0);
+    #include <colorspace_fragment>
+  }`;
+const nuagesFragment = /* glsl */ `
+  uniform sampler2D uNuages;
+  uniform vec3 uSoleil;
+  varying vec2 vUv;
+  varying vec3 vNormale;
+  varying vec3 vPosition;
+  void main() {
+    float densite = texture2D(uNuages, vUv).r;
+    float lumiere = max(dot(normalize(vNormale), uSoleil), 0.0);
+    gl_FragColor = vec4(vec3(lumiere * 0.95 + 0.03), densite * 0.85);
+    #include <colorspace_fragment>
+  }`;
+const atmosphereVertex = /* glsl */ `
+  varying vec3 vNormale;
+  varying vec3 vMonde;
+  void main() {
+    vNormale = normalize(normalMatrix * normal);
+    vMonde = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const atmosphereFragment = /* glsl */ `
+  uniform vec3 uSoleil;
+  uniform float uForce;
+  varying vec3 vNormale;
+  varying vec3 vMonde;
+  void main() {
+    // Liseré fin : intense tout près du bord de la Terre, nul plus loin.
+    float i = pow(max(0.75 - dot(vNormale, vec3(0.0, 0.0, 1.0)), 0.0), 6.0);
+    float cote = 0.15 + 0.85 * smoothstep(-0.3, 0.6, dot(vMonde, uSoleil)); // presque éteint côté nuit
+    gl_FragColor = vec4(vec3(0.35, 0.62, 1.0) * i * cote * 9.0 * uForce, 1.0);
+  }`;
+
+function Terre({ hd, palette, kev, children }) {
+  const [jour, nuit, relief, ocean, nuages] = useLoader(THREE.TextureLoader, [
+    `textures/terre-jour-${hd ? 2048 : 1024}.webp`,
+    `textures/terre-nuit-${hd ? 2048 : 1024}.webp`,
+    `textures/terre-relief-${hd ? 2048 : 1024}.webp`,
+    'textures/terre-ocean-1024.webp',
+    'textures/terre-nuages-1024.webp',
+  ]);
+  const gl = useThree((s) => s.gl);
+  useMemo(() => {
+    for (const t of [jour, nuit]) t.colorSpace = THREE.SRGBColorSpace;
+    for (const t of [jour, nuit, relief, ocean, nuages]) t.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
+  }, [jour, nuit, relief, ocean, nuages, gl]);
+
+  const uniforms = useMemo(() => ({
+    uJour: { value: jour }, uNuit: { value: nuit }, uRelief: { value: relief }, uOcean: { value: ocean },
+    uNuages: { value: nuages }, uSoleil: { value: SOLEIL.clone() }, uForce: { value: 1 },
+  }), [jour, nuit, relief, ocean, nuages]);
+  uniforms.uForce.value = palette.atmosphere;
+
+  const globe = useRef();
+  const couche = useRef();
+  // Orientation de départ : l'Europe face à nous, légèrement côté jour.
+  const depart = useMemo(() => {
+    const p = surSphere(48, 8);
+    return -Math.atan2(p.x, p.z) + 0.35;
+  }, []);
 
   useFrame((state, delta) => {
-    const t = entree.t;
     const dt = delta * entree.vitesse;
-    const { width: W, height: H } = taille;
-    // Place le noyau dans l'en-tête (en pixels), puis le fait monter avec la page.
-    const large = W >= 768;
-    const diam = large ? Math.min(W * 0.54, 736) * 0.6 : W * 0.58;
-    const cx = large ? W - Math.min(W * 0.54, 736) / 2 : W * 0.76;
-    const cy = (large ? entree.hauteurEntete / 2 : 8 + W * 0.48) - entree.defile;
-    const a = ancre.current;
-    a.visible = cy + diam > -H * 0.2; // hors de l'écran : on ne le dessine plus
-    a.position.set((cx / W - 0.5) * viewport.width, (0.5 - cy / H) * viewport.height, 0);
-    a.scale.setScalar(((diam / H) * viewport.height) / 2.64);
-    if (!a.visible) return;
-
-    const g = groupe.current;
-    if (!fige) {
-      g.rotation.y += dt * 0.12;
-      g.rotation.x = THREE.MathUtils.damp(g.rotation.x, (entree.py * 0.25 + (entree.defile / H) * 0.6) * entree.parallaxe, 8, delta);
-      coque.current.rotation.x -= dt * 0.05;
-      anneaux.current.rotation.z += dt * 0.3;
-    }
-    // Battement doux et continu (plus d'impulsion brutale) : une onde lissée, puissance 3.
-    const onde = 0.5 + 0.5 * Math.sin(t * frequence * Math.PI * 2);
-    const battement = fige ? 0.4 : onde * onde * onde;
-    coeur.current.scale.setScalar(0.24 + battement * 0.09);
-    halo.current.scale.setScalar(0.45 + battement * 0.5);
-    // Avec le bloom, le halo est déjà produit par le post-traitement : on l'atténue.
-    halo.current.material.opacity = (0.08 + battement * 0.22) * palette.halo * (bloom ? 0.35 : 1);
-
-    orbites.forEach((o, i) => {
-      const m = satellites.current[i];
-      if (m) {
-        const ang = o.phase + t * o.vitesse;
-        m.position.set(Math.cos(ang) * o.rayon, 0, Math.sin(ang) * o.rayon);
-        m.rotation.y += dt * 2;
-      }
-    });
+    globe.current.rotation.y = depart + entree.t * 0.03; // rotation de la Terre (accélérée, sinon invisible)
+    couche.current.rotation.y += dt * 0.006; // les nuages dérivent un peu plus vite que le sol
   });
 
-  useEffect(() => { if (fige) groupe.current.rotation.set(0.35, 0.6, 0); }, [fige]);
-
-  const transparent = { transparent: true, depthWrite: false, blending: palette.melange, toneMapped: false };
   return (
-    <group ref={ancre}>
-      <group ref={groupe}>
-        <mesh ref={coque}>
-          <icosahedronGeometry args={[1.32, 1]} />
-          <meshBasicMaterial color={couleur} wireframe opacity={0.45} {...transparent} />
+    <group rotation={[0, 0, INCLINAISON_TERRE * 0.6]}>
+      <group ref={globe}>
+        <mesh>
+          <sphereGeometry args={[1, hd ? 128 : 72, hd ? 64 : 36]} />
+          <shaderMaterial vertexShader={terreVertex} fragmentShader={terreFragment} uniforms={uniforms} />
         </mesh>
-        <points>
-          <bufferGeometry><bufferAttribute attach="attributes-position" args={[points, 3]} /></bufferGeometry>
-          <pointsMaterial color={couleur} size={0.022} sizeAttenuation opacity={0.75} {...transparent} />
-        </points>
-        <mesh ref={coeur}>
-          <icosahedronGeometry args={[1, 3]} />
-          <meshBasicMaterial color={couleur} toneMapped={false} />
-        </mesh>
-        <mesh ref={halo}>
-          <sphereGeometry args={[1, 32, 32]} />
-          <meshBasicMaterial color={couleur} opacity={0.2} {...transparent} />
-        </mesh>
-        <group ref={anneaux} rotation={[Math.PI / 2.3, 0, 0]}>
-          <mesh>
-            <torusGeometry args={[2.15, 0.004, 6, 160]} />
-            <meshBasicMaterial color={couleur} opacity={0.55} {...transparent} />
-          </mesh>
-          <mesh rotation={[0, 0, 1]}>
-            <torusGeometry args={[2.35, 0.003, 6, 160, Math.PI * 0.6]} />
-            <meshBasicMaterial color={couleur} opacity={0.9} {...transparent} />
+        <group ref={couche}>
+          <mesh scale={1.012}>
+            <sphereGeometry args={[1, hd ? 96 : 64, hd ? 48 : 32]} />
+            <shaderMaterial vertexShader={terreVertex} fragmentShader={nuagesFragment} uniforms={uniforms}
+              transparent depthWrite={false} />
           </mesh>
         </group>
-        {orbites.map((o, i) => (
-          <group key={i} rotation={o.inclinaison}>
-            <mesh ref={(m) => { satellites.current[i] = m; }}>
-              <octahedronGeometry args={[0.055, 0]} />
-              <meshBasicMaterial color={palette.alerte} toneMapped={false} />
+        {/* Les arcs sont accrochés au globe : ils tournent avec lui. */}
+        <Attaques kev={kev} palette={palette} />
+      </group>
+      <mesh scale={1.045}>
+        <sphereGeometry args={[1, 64, 32]} />
+        <shaderMaterial vertexShader={atmosphereVertex} fragmentShader={atmosphereFragment} uniforms={uniforms}
+          side={THREE.BackSide} transparent depthWrite={false} blending={palette.melange} />
+      </mesh>
+      {children}
+    </group>
+  );
+}
+
+// ---------------------------------------------------------------- arcs d'attaque
+const POINTS_ARC = 64;
+
+function Arc({ graine, couleur, palette }) {
+  const ligne = useRef();
+  const tete = useRef();
+  const impact = useRef();
+  const etat = useMemo(() => ({ r: aleatoire(graine), progres: 0, vitesse: 0.4, pause: 0 }), [graine]);
+  const positions = useMemo(() => new Float32Array(POINTS_ARC * 3), []);
+  const tmp = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), p: new THREE.Vector3(), axe: new THREE.Vector3() }), []);
+
+  // Nouveau trajet : deux villes éloignées, arc en grand cercle qui s'élève avec la distance.
+  const nouveau = () => {
+    const { r } = etat;
+    let i, j, angle;
+    do {
+      i = Math.floor(r() * VILLES.length); j = Math.floor(r() * VILLES.length);
+      surSphere(...VILLES[i], 1, tmp.a); surSphere(...VILLES[j], 1, tmp.b);
+      angle = tmp.a.angleTo(tmp.b);
+    } while (i === j || angle < 0.5 || angle > 3.0);
+    const hauteur = 0.04 + (angle / Math.PI) * 0.2;
+    tmp.axe.crossVectors(tmp.a, tmp.b).normalize();
+    for (let k = 0; k < POINTS_ARC; k++) {
+      const t = k / (POINTS_ARC - 1);
+      tmp.p.copy(tmp.a).applyAxisAngle(tmp.axe, angle * t); // vrai grand cercle
+      tmp.p.multiplyScalar(1.004 + Math.sin(Math.PI * t) * hauteur).toArray(positions, k * 3);
+    }
+    ligne.current.geometry.attributes.position.needsUpdate = true;
+    ligne.current.geometry.computeBoundingSphere();
+    // L'impact se pose à plat sur la ville d'arrivée.
+    impact.current.position.copy(tmp.b).multiplyScalar(1.006);
+    impact.current.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tmp.b);
+    etat.vitesse = 0.28 + r() * 0.3;
+    etat.progres = 0;
+    etat.pause = r() * 1.5;
+  };
+  useEffect(() => { nouveau(); etat.progres = etat.r() * 1.4; etat.pause = 0; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useFrame((_, delta) => {
+    const dt = delta * entree.vitesse;
+    if (etat.pause > 0) { etat.pause -= dt; ligne.current.visible = tete.current.visible = impact.current.visible = false; return; }
+    etat.progres += dt * etat.vitesse;
+    const p = etat.progres;
+    // Traînée : un segment qui avance de la ville de départ vers la ville d'arrivée.
+    const fin = Math.min(p, 1), debut = Math.max(0, p - 0.38);
+    const i0 = Math.floor(debut * (POINTS_ARC - 1)), i1 = Math.ceil(fin * (POINTS_ARC - 1));
+    ligne.current.visible = i1 > i0;
+    ligne.current.geometry.setDrawRange(i0, Math.max(0, i1 - i0 + 1));
+    tete.current.visible = p < 1;
+    if (p < 1) tete.current.position.fromArray(positions, i1 * 3);
+    // Impact : un anneau qui s'élargit et s'efface à l'arrivée.
+    const k = (p - 1) / 0.45;
+    impact.current.visible = k > 0 && k < 1;
+    if (impact.current.visible) {
+      impact.current.scale.setScalar(0.01 + k * 0.07);
+      impact.current.material.opacity = (1 - k) * 0.9;
+    }
+    if (p > 1.45) nouveau();
+  });
+
+  const props = { color: couleur, transparent: true, depthWrite: false, blending: palette.melange, toneMapped: false };
+  return (
+    <group>
+      <line ref={ligne}>
+        <bufferGeometry><bufferAttribute attach="attributes-position" args={[positions, 3]} usage={THREE.DynamicDrawUsage} /></bufferGeometry>
+        <lineBasicMaterial {...props} opacity={0.9} />
+      </line>
+      <mesh ref={tete}>
+        <sphereGeometry args={[0.009, 8, 8]} />
+        <meshBasicMaterial {...props} />
+      </mesh>
+      <mesh ref={impact}>
+        <ringGeometry args={[0.7, 1, 32]} />
+        <meshBasicMaterial {...props} side={THREE.DoubleSide} opacity={0} />
+      </mesh>
+    </group>
+  );
+}
+
+function Attaques({ kev, palette }) {
+  const nombre = Math.min(6 + kev, 26); // plus de failles exploitées = plus d'attaques visibles
+  const partAlerte = Math.min(kev / 15, 1) * 0.7;
+  return Array.from({ length: nombre }, (_, i) => (
+    <Arc key={i} graine={1000 + i * 77} palette={palette}
+      couleur={i / nombre < partAlerte ? palette.alerte : palette.calme} />
+  ));
+}
+
+// ---------------------------------------------------------------- satellites
+function Satellite({ orbite }) {
+  const ref = useRef();
+  useFrame((_, delta) => {
+    const a = orbite.phase + entree.t * orbite.vitesse;
+    const m = ref.current;
+    m.position.set(Math.cos(a) * orbite.rayon, 0, Math.sin(a) * orbite.rayon);
+    m.rotation.y = -a; // toujours orienté dans le sens de la marche
+    m.rotation.x += delta * entree.vitesse * 0.2;
+  });
+  return (
+    <group rotation={orbite.inclinaison}>
+      <group ref={ref} scale={0.02}>
+        {/* Corps couvert d'isolant doré */}
+        <mesh>
+          <boxGeometry args={[0.9, 0.9, 1.3]} />
+          <meshStandardMaterial color="#c9a24a" metalness={1} roughness={0.32} />
+        </mesh>
+        {/* Panneaux solaires */}
+        {[-1, 1].map((cote) => (
+          <group key={cote} position={[cote * 1.75, 0, 0]}>
+            <mesh>
+              <boxGeometry args={[2.4, 0.04, 0.95]} />
+              <meshStandardMaterial color="#1d2c55" metalness={0.75} roughness={0.28} />
+            </mesh>
+            <mesh position={[-cote * 1.25, 0, 0]}>
+              <boxGeometry args={[0.15, 0.06, 0.06]} />
+              <meshStandardMaterial color="#9aa1a8" metalness={1} roughness={0.4} />
             </mesh>
           </group>
         ))}
+        {/* Antenne parabolique */}
+        <mesh position={[0, 0.62, 0.2]} rotation={[Math.PI / 5, 0, 0]}>
+          <coneGeometry args={[0.38, 0.22, 20, 1, true]} />
+          <meshStandardMaterial color="#e6e8ea" metalness={0.6} roughness={0.35} side={THREE.DoubleSide} />
+        </mesh>
       </group>
     </group>
   );
 }
 
-// ---------------------------------------------------------------- caméra
-function Camera({ fige }) {
-  useFrame((state, delta) => {
-    if (fige) return;
-    const c = state.camera;
-    // Léger suivi du doigt / de la souris + lente respiration : la scène n'est jamais figée.
-    const t = entree.t;
-    const k = entree.parallaxe; // le suivi de la souris n'existe qu'en mode plein
-    c.position.x = THREE.MathUtils.damp(c.position.x, entree.px * 0.35 * k + Math.sin(t * 0.07) * 0.25, 2.5, delta);
-    c.position.y = THREE.MathUtils.damp(c.position.y, -entree.py * 0.2 * k + Math.cos(t * 0.05) * 0.15, 2.5, delta);
-    c.lookAt(0, 0, 0);
+function Satellites({ nombre }) {
+  const orbites = useMemo(() => {
+    const r = aleatoire(23);
+    return Array.from({ length: Math.min(nombre, 12) }, (_, i) => ({
+      rayon: 1.28 + r() * 0.35,
+      vitesse: 0.12 + r() * 0.12,
+      phase: i * 2.399,
+      inclinaison: [(r() - 0.5) * 1.6, r() * Math.PI, (r() - 0.5) * 0.6],
+    }));
+  }, [nombre]);
+  return orbites.map((o, i) => <Satellite key={i} orbite={o} />);
+}
+
+// ---------------------------------------------------------------- Lune
+function Lune() {
+  const texture = useLoader(THREE.TextureLoader, 'textures/lune-512.webp');
+  useMemo(() => { texture.colorSpace = THREE.SRGBColorSpace; }, [texture]);
+  const ref = useRef();
+  const viewport = useThree((s) => s.viewport);
+  useFrame((_, delta) => {
+    const m = ref.current;
+    // Très loin : elle monte 4 fois moins vite que la page (parallaxe de profondeur).
+    const monte = (entree.defile / innerHeight) * viewport.height * 0.25;
+    m.position.set(-viewport.width * 0.3, viewport.height * 0.36 + monte, -3);
+    m.rotation.y += delta * entree.vitesse * 0.01;
   });
-  return null;
+  return (
+    <mesh ref={ref}>
+      <sphereGeometry args={[0.085, 48, 24]} />
+      <meshStandardMaterial map={texture} roughness={1} metalness={0} envMapIntensity={0} />
+    </mesh>
+  );
+}
+
+// ---------------------------------------------------------------- placement dans l'en-tête
+function Ancre({ fige, children }) {
+  const ref = useRef();
+  const viewport = useThree((s) => s.viewport);
+  const taille = useThree((s) => s.size);
+  useFrame((_, delta) => {
+    const { width: W, height: H } = taille;
+    const large = W >= 768;
+    const diam = large ? Math.min(W * 0.54, 736) * 0.66 : W * 0.6;
+    const cx = large ? W - Math.min(W * 0.54, 736) / 2 : W * 0.76;
+    const cy = (large ? entree.hauteurEntete / 2 : 8 + W * 0.46) - entree.defile;
+    const a = ref.current;
+    a.visible = cy + diam > -H * 0.3;
+    a.position.set((cx / W - 0.5) * viewport.width, (0.5 - cy / H) * viewport.height, 0);
+    a.scale.setScalar(((diam / H) * viewport.height) / 2);
+    if (!fige) a.rotation.x = THREE.MathUtils.damp(a.rotation.x, (entree.py * 0.12 + (entree.defile / H) * 0.25) * entree.parallaxe, 8, delta);
+  });
+  return <group ref={ref}>{children}</group>;
 }
 
 // ---------------------------------------------------------------- la scène
@@ -385,24 +518,16 @@ export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
   const mobile = useMedia('(pointer: coarse), (max-width: 47.99rem)');
   const actif = useOngletActif();
   const palette = PALETTES[theme] ?? PALETTES.sombre;
-  // « auto » : suit le système. S'il demande de réduire les animations (réglage Windows
-  // « Effets d'animation » coupé, par exemple), on ralentit au lieu de tout figer.
   const mode = animation === 'auto' ? (reduit ? 'doux' : 'plein') : animation;
   const fige = mode === 'fige';
   const anime = actif && !fige;
   Object.assign(entree, MODES[mode] ?? MODES.plein);
+
   const [qualite, setQualite] = useState(3);
   const baisser = () => setQualite((q) => Math.max(0, q - 1));
-  // Vrai bloom : seulement sur ordinateur, en thème sombre (sur fond clair, une lueur salit l'image),
-  // et seulement si la machine suit (qualité ≥ 2).
+  const hd = useMemo(() => !mobile, []); // eslint-disable-line react-hooks/exhaustive-deps -- textures choisies une fois
   const bloom = !mobile && theme === 'sombre' && qualite >= 2;
-  const dpr = Math.min(globalThis.devicePixelRatio || 1, qualite === 3 ? (mobile ? 1.5 : bloom ? 1 : 1.5) : qualite >= 1 ? 1 : 0.75);
-  const partAlerte = Math.min(kev / 30, 0.5); // jusqu'à la moitié des paquets en orange
-
-  const color1 = useMemo(
-    () => '#' + new THREE.Color(palette.fond.color1).lerp(new THREE.Color(palette.fondChaud), Math.min(kev / 15, 1) * 0.7).getHexString(),
-    [palette, kev],
-  );
+  const dpr = Math.min(globalThis.devicePixelRatio || 1, qualite === 3 ? 1.5 : qualite >= 1 ? 1.25 : 1);
 
   useEffect(() => {
     mesurerEntete();
@@ -416,46 +541,38 @@ export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
       removeEventListener('resize', mesurerEntete);
     };
   }, []);
-  useEffect(() => { requestAnimationFrame(mesurerEntete); }, [kev, ouverts]); // l'en-tête change de taille au chargement
+  useEffect(() => { requestAnimationFrame(mesurerEntete); }, [kev, ouverts]);
 
   return (
     <div className="fond3d" aria-hidden="true">
-      <div className="fond3d-couche fond3d-gradient">
-        {/* Dégradé flou : calculé à demi-résolution, la différence ne se voit pas (4× moins de pixels). */}
-        <ShaderGradientCanvas pointerEvents="none" pixelDensity={qualite >= 1 ? 0.5 : 0.35} fov={45} lazyLoad={false} powerPreference="low-power">
-          <ShaderGradient
-            control="props" type="waterPlane"
-            animate={anime ? 'on' : 'off'} uTime={fige ? 2 : 0}
-            uSpeed={mode === 'doux' ? 0.04 : 0.1} uStrength={1.8} uDensity={1.3} uFrequency={5.5} uAmplitude={0}
-            color1={color1} color2={palette.fond.color2} color3={palette.fond.color3}
-            brightness={palette.fond.brightness} reflection={0.1}
-            positionX={0} positionY={0} positionZ={0} rotationX={50} rotationY={0} rotationZ={-60}
-            cAzimuthAngle={180} cPolarAngle={80} cDistance={2.8} cameraZoom={1}
-            lightType="3d" grain="off" enableTransition={false}
-          />
-        </ShaderGradientCanvas>
-      </div>
-      <div className="fond3d-couche">
-        <Canvas
-          frameloop={anime ? 'always' : 'demand'}
-          dpr={dpr}
-          camera={{ position: [0, 0, 7], fov: 40, near: 0.1, far: 60 }}
-          gl={{ antialias: !bloom, alpha: true, powerPreference: 'high-performance' }}
-          style={{ pointerEvents: 'none' }}
-        >
-          <Temps />
-          <Moniteur qualite={qualite} onBaisse={baisser} />
-          <Camera fige={fige} />
-          <Particules nombre={(mobile ? 700 : 1200) >> (qualite === 0 ? 1 : 0)} palette={palette} />
-          <Reseau nbNoeuds={mobile ? 46 : 80} nbPaquets={mobile ? 22 : 48} palette={palette} partAlerte={partAlerte} />
-          <Noyau kev={kev} ouverts={ouverts} palette={palette} fige={fige} bloom={bloom} />
-          {bloom && (
-            <EffectComposer multisampling={0} resolutionScale={0.5}>
-              <Bloom intensity={0.85} luminanceThreshold={0.15} luminanceSmoothing={0.35} mipmapBlur radius={0.7} resolutionScale={0.5} />
-            </EffectComposer>
-          )}
-        </Canvas>
-      </div>
+      <Canvas
+        frameloop={anime ? 'always' : 'demand'}
+        dpr={dpr}
+        camera={{ position: [0, 0, 7], fov: 40, near: 0.1, far: 100 }}
+        gl={{ antialias: !bloom, alpha: true, powerPreference: 'high-performance' }}
+        style={{ pointerEvents: 'none' }}
+      >
+        <Temps />
+        <Moniteur qualite={qualite} onBaisse={baisser} />
+        <Camera fige={fige} />
+        <Environnement />
+        <ambientLight intensity={0.08} />
+        <directionalLight position={SOLEIL.clone().multiplyScalar(10)} intensity={3} />
+        {palette.etoiles && <Etoiles nombre={(mobile ? 1400 : 2600) >> (qualite === 0 ? 1 : 0)} />}
+        <Suspense fallback={null}>
+          <Lune />
+          <Ancre fige={fige}>
+            <Terre hd={hd} palette={palette} kev={kev}>
+              <Satellites nombre={ouverts} />
+            </Terre>
+          </Ancre>
+        </Suspense>
+        {bloom && (
+          <EffectComposer multisampling={0} resolutionScale={0.5}>
+            <Bloom intensity={0.7} luminanceThreshold={0.6} luminanceSmoothing={0.3} mipmapBlur radius={0.65} resolutionScale={0.5} />
+          </EffectComposer>
+        )}
+      </Canvas>
     </div>
   );
 }

@@ -1,0 +1,6 @@
+Textures de la Terre et de la Lune
+==================================
+Source : dépôt three.js, examples/textures/planets (version r187)
+         https://github.com/mrdoob/three.js — licence MIT
+Images d'origine : NASA (Blue Marble, Earth at Night) — domaine public.
+Converties en WebP (2048 et 1024 px) ; les nuages sont tirés du canal de transparence.

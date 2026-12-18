@@ -48,12 +48,17 @@ test/                          Tests (npm test)
 
 Direction « poste de supervision » (SOC) : fond noir vert, vert acide pour le signal « en direct », **orange réservé au danger** (failles exploitées, à patcher). Typographies IBM Plex Sans Condensed (titres) et IBM Plex Mono (données), hébergées sur le site.
 
-Une scène 3D **fixe derrière toute la page** (fichier séparé, chargé après le journal), animée en continu :
-- fond **ShaderGradient** (relief liquide lent, qui se réchauffe avec le nombre de failles KEV) ;
-- **réseau de nœuds** (le parc) avec des paquets de données qui circulent de lien en lien, en orange en proportion des failles KEV ;
-- **champ de particules** en profondeur ; le défilement fait tourner le réseau et les particules (parallaxe) ;
-- **noyau de menace** dans l'en-tête : il bat plus vite et vire du vert à l'orange quand les failles KEV augmentent, et chaque faille « à patcher » non lue de la semaine est un satellite en orbite ;
-- **bloom** (vraie lueur, post-traitement) sur ordinateur en thème sombre uniquement ; sur mobile, une lueur simulée quasi gratuite.
+Une scène 3D **fixe derrière la page** (fichier séparé, chargé après le journal), une vue « depuis l'espace » :
+- **la Terre** (textures NASA) dessinée par un shader maison : face jour, face nuit avec les lumières des villes, reflet du soleil sur les océans, relief, nuages qui dérivent et fin liseré d'atmosphère ;
+- **des arcs d'attaque** entre grandes villes, avec un impact à l'arrivée : plus il y a de failles KEV, plus il y en a et plus ils sont orange ;
+- **un satellite réaliste** (isolant doré, panneaux solaires, matériaux métalliques avec reflets) par faille « à patcher » non lue de la semaine ;
+- un **champ d'étoiles** (tailles et couleurs variées, scintillement) et la **Lune** au loin, en parallaxe ;
+- **bloom** sur ordinateur en thème sombre uniquement, **qualité adaptative** (la scène baisse d'elle-même sa résolution si la machine ne suit pas) ;
+- bouton **AUTO / PLEINE / FIGÉE** pour l'animation.
+
+Lisibilité : les articles sont sur un **panneau opaque** (rien ne bouge derrière le texte), en IBM Plex Sans, résumés contrastés, lignes limitées à ~70 caractères.
+
+Crédits : textures issues du dépôt three.js (MIT), images d'origine NASA (domaine public) — voir `public/textures/CREDITS.txt`.
 
 Fluidité et batterie : la 3D ne s'arrête que si l'app passe en arrière-plan ; elle est figée si l'iPhone a activé « Réduire les animations ». Pas de flou d'arrière-plan (`backdrop-filter`) au-dessus de la 3D : il serait recalculé à chaque image. Thème sombre par défaut, bouton soleil/lune pour le clair (mémorisé).
 

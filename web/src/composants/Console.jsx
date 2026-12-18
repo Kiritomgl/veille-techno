@@ -93,7 +93,7 @@ export default function Console({ donnees, comptes, nouveaux, ouverts, chargemen
       </div>
 
       <div className="console-corps">
-        <p className="surtitre">Supervision · cyber / sys / réseau</p>
+        <p className="surtitre">Supervision<span className="surtitre-suite"> · cyber / sys / réseau</span></p>
         <h1 className={`titre-geant${kev ? ' chaud' : ''}`}>
           <span className="titre-chiffre">{kev ?? '—'}</span>
           <span className="titre-texte">
