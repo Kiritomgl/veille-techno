@@ -58,7 +58,9 @@ Une scène 3D **fixe derrière la page** (fichier séparé, chargé après le jo
 
 Lisibilité : les articles sont sur un **panneau opaque** (rien ne bouge derrière le texte), en IBM Plex Sans, résumés contrastés, lignes limitées à ~70 caractères.
 
-Crédits : textures issues du dépôt three.js (MIT), images d'origine NASA (domaine public) — voir `public/textures/CREDITS.txt`.
+Netteté : rendu à la résolution réelle de l'écran (jusqu'à 2× sur écran Retina/HiDPI), anticrénelage MSAA 4×, textures 4K sur ordinateur (2K sur téléphone) avec filtrage anisotrope, arcs en vrais tubes 3D, nuages enrichis d'un détail calculé au pixel près. La qualité adaptative sacrifie le bloom avant la résolution.
+
+Crédits : textures issues des dépôts three-globe et three.js (MIT), images d'origine NASA (domaine public) — voir `public/textures/CREDITS.txt`.
 
 Fluidité et batterie : la 3D ne s'arrête que si l'app passe en arrière-plan ; elle est figée si l'iPhone a activé « Réduire les animations ». Pas de flou d'arrière-plan (`backdrop-filter`) au-dessus de la 3D : il serait recalculé à chaque image. Thème sombre par défaut, bouton soleil/lune pour le clair (mémorisé).
 

@@ -1,6 +1,9 @@
 Textures de la Terre et de la Lune
 ==================================
-Source : dépôt three.js, examples/textures/planets (version r187)
-         https://github.com/mrdoob/three.js — licence MIT
+- terre-jour-*, terre-nuit-*, terre-ocean-* : dépôt three-globe (Vasco Asturiano),
+  example/img — licence MIT — https://github.com/vasturiano/three-globe
+  Océans réétalonnés (plus sombres, moins saturés) à l'aide du masque des océans.
+- terre-relief-*, terre-nuages-*, lune-* : dépôt three.js, examples/textures/planets (r187)
+  licence MIT — https://github.com/mrdoob/three.js
+  Les nuages sont tirés du canal de transparence ; le détail fin est ajouté par un shader (bruit fbm).
 Images d'origine : NASA (Blue Marble, Earth at Night) — domaine public.
-Converties en WebP (2048 et 1024 px) ; les nuages sont tirés du canal de transparence.

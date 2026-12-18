@@ -85,9 +85,13 @@ function Temps() {
   return null;
 }
 
-/** Qualité adaptative : sous 50 images/s, on baisse d'un cran (jamais de remontée). */
+/**
+ * Qualité adaptative : deux mesures d'affilée sous 45 images/s → on baisse d'un cran.
+ * On sacrifie d'abord le bloom, puis la sur-résolution ; jamais sous la résolution
+ * réelle de l'écran (sinon l'image devient floue).
+ */
 function Moniteur({ qualite, onBaisse }) {
-  const mesure = useRef({ images: 0, debut: 0, ignore: 2 });
+  const mesure = useRef({ images: 0, debut: 0, ignore: 2, mauvaises: 0 });
   useFrame((state) => {
     const m = mesure.current;
     const maintenant = state.clock.elapsedTime;
@@ -97,7 +101,8 @@ function Moniteur({ qualite, onBaisse }) {
     const fps = m.images / (maintenant - m.debut);
     m.images = 0; m.debut = maintenant;
     if (m.ignore > 0) { m.ignore--; return; }
-    if (fps < 50 && qualite > 0) { m.ignore = 1; onBaisse(); }
+    m.mauvaises = fps < 45 ? m.mauvaises + 1 : 0;
+    if (m.mauvaises >= 2 && qualite > 0) { m.mauvaises = 0; m.ignore = 1; onBaisse(); }
   });
   return null;
 }
@@ -152,7 +157,11 @@ const etoilesFragment = /* glsl */ `
 
 function Etoiles({ nombre }) {
   const ref = useRef();
-  const mat = useRef();
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    vertexShader: etoilesVertex, fragmentShader: etoilesFragment, uniforms: { uTemps: { value: 0 } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }), []);
+  useEffect(() => () => mat.dispose(), [mat]);
   const { positions, tailles, teintes } = useMemo(() => {
     const r = aleatoire(11);
     const p = new Float32Array(nombre * 3), t = new Float32Array(nombre), c = new Float32Array(nombre * 3);
@@ -170,7 +179,7 @@ function Etoiles({ nombre }) {
     const d = (entree.defile / innerHeight) * entree.parallaxe;
     ref.current.rotation.y -= delta * entree.vitesse * 0.004;
     ref.current.rotation.x = THREE.MathUtils.damp(ref.current.rotation.x, d * 0.05, 10, delta);
-    mat.current.uniforms.uTemps.value = entree.t;
+    mat.uniforms.uTemps.value = entree.t;
   });
   return (
     <points ref={ref}>
@@ -179,13 +188,28 @@ function Etoiles({ nombre }) {
         <bufferAttribute attach="attributes-taille" args={[tailles, 1]} />
         <bufferAttribute attach="attributes-teinte" args={[teintes, 3]} />
       </bufferGeometry>
-      <shaderMaterial ref={mat} vertexShader={etoilesVertex} fragmentShader={etoilesFragment}
-        uniforms={{ uTemps: { value: 0 } }} transparent depthWrite={false} blending={THREE.AdditiveBlending} />
+      <primitive object={mat} attach="material" />
     </points>
   );
 }
 
 // ---------------------------------------------------------------- la Terre
+// Bruit 3D « fbm » (couches de bruit superposées) : ajoute aux nuages un détail calculé au
+// pixel près, donc net quelle que soit la taille d'affichage (technique de « texture de détail »).
+const bruitGlsl = /* glsl */ `
+  float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float bruit3(vec3 x) {
+    vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }
+  float fbm(vec3 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * bruit3(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return v; }
+  // Point de la sphère correspondant à une coordonnée de texture (même convention que SphereGeometry)
+  vec3 depuisUv(vec2 uv) {
+    float phi = fract(uv.x) * 6.2831853, theta = (1.0 - uv.y) * 3.14159265;
+    return vec3(-cos(phi) * sin(theta), cos(theta), sin(phi) * sin(theta));
+  }
+`;
 const terreVertex = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vNormale;
@@ -202,7 +226,9 @@ const terreFragment = /* glsl */ `
   uniform sampler2D uNuit;
   uniform sampler2D uRelief;
   uniform sampler2D uOcean;
+  uniform sampler2D uNuages;
   uniform vec3 uSoleil;
+  uniform float uDecal;
   varying vec2 vUv;
   varying vec3 vNormale;
   varying vec3 vPosition;
@@ -217,9 +243,11 @@ const terreFragment = /* glsl */ `
     float eclairage = dot(n, uSoleil);
     float jour = smoothstep(-0.18, 0.22, dot(N, uSoleil)); // transition jour/nuit (crépuscule)
     vec3 couleurJour = texture2D(uJour, vUv).rgb;
-    vec3 diffus = couleurJour * (max(eclairage, 0.0) * 1.15 + 0.015);
+    // Ombre des nuages sur le sol (légèrement décalée, comme le soleil la projette)
+    float ombre = smoothstep(0.25, 0.7, texture2D(uNuages, vec2(vUv.x - uDecal + 0.0012, vUv.y)).r);
+    vec3 diffus = couleurJour * (max(eclairage, 0.0) * 1.15 + 0.015) * (1.0 - ombre * 0.35);
 
-    // Reflet du soleil sur les océans uniquement (masque « ocean »).
+    // Reflet du soleil sur les océans uniquement (masque « ocean »), net et serré.
     vec3 V = normalize(cameraPosition - vPosition);
     vec3 H = normalize(uSoleil + V);
     float ocean = texture2D(uOcean, vUv).r;
@@ -228,7 +256,7 @@ const terreFragment = /* glsl */ `
     // Lumières des villes, seulement sur la face nuit.
     vec3 villes = texture2D(uNuit, vUv).rgb * vec3(1.0, 0.78, 0.5) * (1.0 - jour) * 1.8;
 
-    // Diffusion atmosphérique sur le bord (bleu côté jour, orangé au crépuscule).
+    // Diffusion atmosphérique sur le bord.
     float bord = pow(1.0 - max(dot(N, V), 0.0), 3.0);
     float crepuscule = smoothstep(0.0, 0.35, jour) * (1.0 - smoothstep(0.35, 0.9, jour));
     vec3 diffusion = mix(vec3(0.3, 0.55, 1.0), vec3(1.0, 0.55, 0.3), crepuscule * 0.35) * bord * jour;
@@ -239,13 +267,22 @@ const terreFragment = /* glsl */ `
 const nuagesFragment = /* glsl */ `
   uniform sampler2D uNuages;
   uniform vec3 uSoleil;
+  uniform float uDecal;
   varying vec2 vUv;
   varying vec3 vNormale;
-  varying vec3 vPosition;
+  ${bruitGlsl}
   void main() {
-    float densite = texture2D(uNuages, vUv).r;
-    float lumiere = max(dot(normalize(vNormale), uSoleil), 0.0);
-    gl_FragColor = vec4(vec3(lumiere * 0.95 + 0.03), densite * 0.85);
+    vec2 uv = vec2(vUv.x - uDecal, vUv.y);
+    float base = texture2D(uNuages, uv).r;                // répartition générale (carte NASA)
+    vec3 p = depuisUv(uv);
+    float detail = fbm(p * 22.0);                         // détail fin, net à toute échelle
+    float fin = fbm(p * 70.0 + 4.0);                      // effilochage des bords
+    // Le détail module la densité (multiplication) : les bords deviennent vaporeux, pas découpés.
+    float d = base * (0.45 + 1.1 * detail) * (0.8 + 0.4 * fin);
+    float alpha = smoothstep(0.04, 0.5, d);
+    float lumiere = smoothstep(-0.15, 0.35, dot(normalize(vNormale), uSoleil));
+    vec3 couleur = vec3(0.04 + 0.96 * lumiere) * (0.78 + 0.22 * detail);
+    gl_FragColor = vec4(couleur, alpha * 0.9);
     #include <colorspace_fragment>
   }`;
 const atmosphereVertex = /* glsl */ `
@@ -269,27 +306,43 @@ const atmosphereFragment = /* glsl */ `
   }`;
 
 function Terre({ hd, palette, kev, children }) {
+  const taille = hd ? 4096 : 2048; // 4K sur ordinateur, 2K sur téléphone (mémoire graphique)
   const [jour, nuit, relief, ocean, nuages] = useLoader(THREE.TextureLoader, [
-    `textures/terre-jour-${hd ? 2048 : 1024}.webp`,
-    `textures/terre-nuit-${hd ? 2048 : 1024}.webp`,
-    `textures/terre-relief-${hd ? 2048 : 1024}.webp`,
-    'textures/terre-ocean-1024.webp',
+    `textures/terre-jour-${taille}.webp`,
+    `textures/terre-nuit-${taille}.webp`,
+    'textures/terre-relief-2048.webp',
+    'textures/terre-ocean-2048.webp',
     'textures/terre-nuages-1024.webp',
   ]);
   const gl = useThree((s) => s.gl);
   useMemo(() => {
     for (const t of [jour, nuit]) t.colorSpace = THREE.SRGBColorSpace;
-    for (const t of [jour, nuit, relief, ocean, nuages]) t.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
+    nuages.wrapS = THREE.RepeatWrapping; // les nuages défilent en continu autour du globe
+    for (const t of [jour, nuit, relief, ocean, nuages]) {
+      t.anisotropy = gl.capabilities.getMaxAnisotropy(); // net même vu en biais (bords du globe)
+      t.needsUpdate = true;
+    }
   }, [jour, nuit, relief, ocean, nuages, gl]);
 
   const uniforms = useMemo(() => ({
     uJour: { value: jour }, uNuit: { value: nuit }, uRelief: { value: relief }, uOcean: { value: ocean },
-    uNuages: { value: nuages }, uSoleil: { value: SOLEIL.clone() }, uForce: { value: 1 },
+    uNuages: { value: nuages }, uSoleil: { value: SOLEIL.clone() }, uForce: { value: 1 }, uDecal: { value: 0 },
   }), [jour, nuit, relief, ocean, nuages]);
   uniforms.uForce.value = palette.atmosphere;
 
+  // Matériaux créés directement avec three.js : passés en JSX, R3F copierait les « uniforms »
+  // et nos mises à jour (dérive des nuages…) n'atteindraient jamais le GPU.
+  const materiaux = useMemo(() => ({
+    sol: new THREE.ShaderMaterial({ vertexShader: terreVertex, fragmentShader: terreFragment, uniforms }),
+    nuages: new THREE.ShaderMaterial({ vertexShader: terreVertex, fragmentShader: nuagesFragment, uniforms, transparent: true, depthWrite: false }),
+    atmosphere: new THREE.ShaderMaterial({
+      vertexShader: atmosphereVertex, fragmentShader: atmosphereFragment, uniforms,
+      side: THREE.BackSide, transparent: true, depthWrite: false, blending: palette.melange,
+    }),
+  }), [uniforms, palette.melange]);
+  useEffect(() => () => Object.values(materiaux).forEach((m) => m.dispose()), [materiaux]);
+
   const globe = useRef();
-  const couche = useRef();
   // Orientation de départ : l'Europe face à nous, légèrement côté jour.
   const depart = useMemo(() => {
     const p = surSphere(48, 8);
@@ -297,32 +350,28 @@ function Terre({ hd, palette, kev, children }) {
   }, []);
 
   useFrame((state, delta) => {
-    const dt = delta * entree.vitesse;
     globe.current.rotation.y = depart + entree.t * 0.03; // rotation de la Terre (accélérée, sinon invisible)
-    couche.current.rotation.y += dt * 0.006; // les nuages dérivent un peu plus vite que le sol
+    uniforms.uDecal.value += (delta * entree.vitesse * 0.006) / (Math.PI * 2); // les nuages dérivent
   });
 
+  const segments = hd ? [192, 96] : [128, 64]; // silhouette parfaitement ronde
   return (
     <group rotation={[0, 0, INCLINAISON_TERRE * 0.6]}>
       <group ref={globe}>
         <mesh>
-          <sphereGeometry args={[1, hd ? 128 : 72, hd ? 64 : 36]} />
-          <shaderMaterial vertexShader={terreVertex} fragmentShader={terreFragment} uniforms={uniforms} />
+          <sphereGeometry args={[1, ...segments]} />
+          <primitive object={materiaux.sol} attach="material" />
         </mesh>
-        <group ref={couche}>
-          <mesh scale={1.012}>
-            <sphereGeometry args={[1, hd ? 96 : 64, hd ? 48 : 32]} />
-            <shaderMaterial vertexShader={terreVertex} fragmentShader={nuagesFragment} uniforms={uniforms}
-              transparent depthWrite={false} />
-          </mesh>
-        </group>
+        <mesh scale={1.01}>
+          <sphereGeometry args={[1, ...segments]} />
+          <primitive object={materiaux.nuages} attach="material" />
+        </mesh>
         {/* Les arcs sont accrochés au globe : ils tournent avec lui. */}
         <Attaques kev={kev} palette={palette} />
       </group>
       <mesh scale={1.045}>
-        <sphereGeometry args={[1, 64, 32]} />
-        <shaderMaterial vertexShader={atmosphereVertex} fragmentShader={atmosphereFragment} uniforms={uniforms}
-          side={THREE.BackSide} transparent depthWrite={false} blending={palette.melange} />
+        <sphereGeometry args={[1, 128, 64]} />
+        <primitive object={materiaux.atmosphere} attach="material" />
       </mesh>
       {children}
     </group>
@@ -330,15 +379,39 @@ function Terre({ hd, palette, kev, children }) {
 }
 
 // ---------------------------------------------------------------- arcs d'attaque
+// Chaque arc est un vrai tube 3D (et non une ligne WebGL d'1 pixel, toujours crénelée) :
+// net, d'épaisseur régulière, lissé par l'anticrénelage. Le shader ne garde que la portion
+// [uDebut, uFin] du tube, avec une traînée qui s'efface vers l'arrière.
 const POINTS_ARC = 64;
+const RAYON_ARC = 0.0045;
+const arcVertex = /* glsl */ `
+  varying float vT;
+  void main() { vT = uv.x; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const arcFragment = /* glsl */ `
+  uniform vec3 uCouleur;
+  uniform float uDebut;
+  uniform float uFin;
+  varying float vT;
+  void main() {
+    if (vT < uDebut || vT > uFin) discard;
+    float a = smoothstep(uDebut, uFin, vT);
+    gl_FragColor = vec4(uCouleur * (0.55 + 0.9 * a), a);
+    #include <colorspace_fragment>
+  }`;
 
 function Arc({ graine, couleur, palette }) {
-  const ligne = useRef();
+  const invalidate = useThree((s) => s.invalidate);
+  const tube = useRef();
   const tete = useRef();
   const impact = useRef();
-  const etat = useMemo(() => ({ r: aleatoire(graine), progres: 0, vitesse: 0.4, pause: 0 }), [graine]);
-  const positions = useMemo(() => new Float32Array(POINTS_ARC * 3), []);
-  const tmp = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), p: new THREE.Vector3(), axe: new THREE.Vector3() }), []);
+  const etat = useMemo(() => ({ r: aleatoire(graine), progres: 0, vitesse: 0.4, pause: 0, points: [] }), [graine]);
+  const uniforms = useMemo(() => ({ uCouleur: { value: new THREE.Color() }, uDebut: { value: 0 }, uFin: { value: 0 } }), []);
+  uniforms.uCouleur.value.set(couleur);
+  const materiau = useMemo(() => new THREE.ShaderMaterial({
+    vertexShader: arcVertex, fragmentShader: arcFragment, uniforms, transparent: true, depthWrite: false, blending: palette.melange,
+  }), [uniforms, palette.melange]);
+  useEffect(() => () => materiau.dispose(), [materiau]);
+  const tmp = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), axe: new THREE.Vector3(), z: new THREE.Vector3(0, 0, 1) }), []);
 
   // Nouveau trajet : deux villes éloignées, arc en grand cercle qui s'élève avec la distance.
   const nouveau = () => {
@@ -351,34 +424,39 @@ function Arc({ graine, couleur, palette }) {
     } while (i === j || angle < 0.5 || angle > 3.0);
     const hauteur = 0.04 + (angle / Math.PI) * 0.2;
     tmp.axe.crossVectors(tmp.a, tmp.b).normalize();
-    for (let k = 0; k < POINTS_ARC; k++) {
+    etat.points = Array.from({ length: POINTS_ARC }, (_, k) => {
       const t = k / (POINTS_ARC - 1);
-      tmp.p.copy(tmp.a).applyAxisAngle(tmp.axe, angle * t); // vrai grand cercle
-      tmp.p.multiplyScalar(1.004 + Math.sin(Math.PI * t) * hauteur).toArray(positions, k * 3);
-    }
-    ligne.current.geometry.attributes.position.needsUpdate = true;
-    ligne.current.geometry.computeBoundingSphere();
+      return tmp.a.clone().applyAxisAngle(tmp.axe, angle * t).multiplyScalar(1.004 + Math.sin(Math.PI * t) * hauteur);
+    });
+    const ancienne = tube.current.geometry;
+    tube.current.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(etat.points), 96, RAYON_ARC, 8, false);
+    ancienne.dispose();
     // L'impact se pose à plat sur la ville d'arrivée.
-    impact.current.position.copy(tmp.b).multiplyScalar(1.006);
-    impact.current.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tmp.b);
+    impact.current.position.copy(tmp.b).multiplyScalar(1.005);
+    impact.current.quaternion.setFromUnitVectors(tmp.z, tmp.b);
     etat.vitesse = 0.28 + r() * 0.3;
     etat.progres = 0;
     etat.pause = r() * 1.5;
   };
-  useEffect(() => { nouveau(); etat.progres = etat.r() * 1.4; etat.pause = 0; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    nouveau(); etat.progres = 0.3 + etat.r() * 0.65; etat.pause = 0;
+    invalidate(); // redessine : en mode figé, la scène n'est rendue qu'à la demande
+    const t = tube.current;
+    return () => t.geometry.dispose();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useFrame((_, delta) => {
+    if (!etat.points.length) return; // trajet pas encore calculé (toute première image)
     const dt = delta * entree.vitesse;
-    if (etat.pause > 0) { etat.pause -= dt; ligne.current.visible = tete.current.visible = impact.current.visible = false; return; }
+    if (etat.pause > 0) { etat.pause -= dt; tube.current.visible = tete.current.visible = impact.current.visible = false; return; }
     etat.progres += dt * etat.vitesse;
     const p = etat.progres;
-    // Traînée : un segment qui avance de la ville de départ vers la ville d'arrivée.
-    const fin = Math.min(p, 1), debut = Math.max(0, p - 0.38);
-    const i0 = Math.floor(debut * (POINTS_ARC - 1)), i1 = Math.ceil(fin * (POINTS_ARC - 1));
-    ligne.current.visible = i1 > i0;
-    ligne.current.geometry.setDrawRange(i0, Math.max(0, i1 - i0 + 1));
+    // Traînée : une portion du tube qui avance de la ville de départ vers la ville d'arrivée.
+    uniforms.uFin.value = Math.min(p, 1);
+    uniforms.uDebut.value = Math.max(0, p - 0.38);
+    tube.current.visible = uniforms.uFin.value > uniforms.uDebut.value;
     tete.current.visible = p < 1;
-    if (p < 1) tete.current.position.fromArray(positions, i1 * 3);
+    if (p < 1) tete.current.position.copy(etat.points[Math.min(POINTS_ARC - 1, Math.round(p * (POINTS_ARC - 1)))]);
     // Impact : un anneau qui s'élargit et s'efface à l'arrivée.
     const k = (p - 1) / 0.45;
     impact.current.visible = k > 0 && k < 1;
@@ -392,16 +470,16 @@ function Arc({ graine, couleur, palette }) {
   const props = { color: couleur, transparent: true, depthWrite: false, blending: palette.melange, toneMapped: false };
   return (
     <group>
-      <line ref={ligne}>
-        <bufferGeometry><bufferAttribute attach="attributes-position" args={[positions, 3]} usage={THREE.DynamicDrawUsage} /></bufferGeometry>
-        <lineBasicMaterial {...props} opacity={0.9} />
-      </line>
+      <mesh ref={tube}>
+        <bufferGeometry />
+        <primitive object={materiau} attach="material" />
+      </mesh>
       <mesh ref={tete}>
-        <sphereGeometry args={[0.009, 8, 8]} />
+        <sphereGeometry args={[0.011, 16, 16]} />
         <meshBasicMaterial {...props} />
       </mesh>
       <mesh ref={impact}>
-        <ringGeometry args={[0.7, 1, 32]} />
+        <ringGeometry args={[0.78, 1, 64]} />
         <meshBasicMaterial {...props} side={THREE.DoubleSide} opacity={0} />
       </mesh>
     </group>
@@ -418,40 +496,81 @@ function Attaques({ kev, palette }) {
 }
 
 // ---------------------------------------------------------------- satellites
-function Satellite({ orbite }) {
+/** Textures dessinées une fois dans un canvas : cellules des panneaux solaires, isolant doré froissé. */
+function texturesSatellite() {
+  const panneau = document.createElement('canvas');
+  panneau.width = 512; panneau.height = 256;
+  let c = panneau.getContext('2d');
+  c.fillStyle = '#9aa3ad'; c.fillRect(0, 0, 512, 256); // cadre et joints argentés
+  const r = aleatoire(5);
+  for (let x = 0; x < 12; x++) {
+    for (let y = 0; y < 5; y++) {
+      const g = c.createLinearGradient(0, 0, 40, 48);
+      const l = 18 + r() * 8;
+      g.addColorStop(0, `hsl(222 60% ${l + 8}%)`); g.addColorStop(1, `hsl(225 65% ${l}%)`);
+      c.fillStyle = g;
+      c.fillRect(6 + x * 42, 6 + y * 49, 38, 45);
+    }
+  }
+  const dore = document.createElement('canvas');
+  dore.width = dore.height = 256;
+  c = dore.getContext('2d');
+  c.fillStyle = '#c99a3a'; c.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 260; i++) { // facettes du film isolant (MLI) froissé
+    c.fillStyle = `hsl(${38 + r() * 10} ${60 + r() * 25}% ${35 + r() * 35}%)`;
+    c.beginPath();
+    const x = r() * 256, y = r() * 256;
+    c.moveTo(x, y); c.lineTo(x + (r() - 0.5) * 60, y + (r() - 0.5) * 60); c.lineTo(x + (r() - 0.5) * 60, y + (r() - 0.5) * 60);
+    c.fill();
+  }
+  const tex = (canvas, srgb) => {
+    const t = new THREE.CanvasTexture(canvas);
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  return { panneau: tex(panneau, true), dore: tex(dore, true), relief: tex(dore, false) };
+}
+
+// Antenne parabolique : profil de parabole tourné autour de l'axe (LatheGeometry).
+const PROFIL_PARABOLE = Array.from({ length: 12 }, (_, i) => new THREE.Vector2((i / 11) * 0.42, ((i / 11) * 0.42) ** 2 * 1.4));
+
+function Satellite({ orbite, tex }) {
   const ref = useRef();
   useFrame((_, delta) => {
     const a = orbite.phase + entree.t * orbite.vitesse;
     const m = ref.current;
     m.position.set(Math.cos(a) * orbite.rayon, 0, Math.sin(a) * orbite.rayon);
     m.rotation.y = -a; // toujours orienté dans le sens de la marche
-    m.rotation.x += delta * entree.vitesse * 0.2;
+    m.rotation.x += delta * entree.vitesse * 0.15;
   });
   return (
     <group rotation={orbite.inclinaison}>
-      <group ref={ref} scale={0.02}>
-        {/* Corps couvert d'isolant doré */}
+      <group ref={ref} scale={0.026}>
+        {/* Corps couvert d'isolant doré froissé */}
         <mesh>
           <boxGeometry args={[0.9, 0.9, 1.3]} />
-          <meshStandardMaterial color="#c9a24a" metalness={1} roughness={0.32} />
+          <meshStandardMaterial map={tex.dore} bumpMap={tex.relief} bumpScale={0.6} metalness={1} roughness={0.33} />
         </mesh>
-        {/* Panneaux solaires */}
+        {/* Mâts et panneaux solaires */}
+        <mesh rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.035, 0.035, 1.3, 12]} />
+          <meshStandardMaterial color="#b8bec5" metalness={1} roughness={0.35} />
+        </mesh>
         {[-1, 1].map((cote) => (
-          <group key={cote} position={[cote * 1.75, 0, 0]}>
-            <mesh>
-              <boxGeometry args={[2.4, 0.04, 0.95]} />
-              <meshStandardMaterial color="#1d2c55" metalness={0.75} roughness={0.28} />
-            </mesh>
-            <mesh position={[-cote * 1.25, 0, 0]}>
-              <boxGeometry args={[0.15, 0.06, 0.06]} />
-              <meshStandardMaterial color="#9aa1a8" metalness={1} roughness={0.4} />
-            </mesh>
-          </group>
+          <mesh key={cote} position={[cote * 1.85, 0, 0]}>
+            <boxGeometry args={[2.4, 0.03, 1.0]} />
+            <meshStandardMaterial map={tex.panneau} metalness={0.55} roughness={0.22} />
+          </mesh>
         ))}
-        {/* Antenne parabolique */}
-        <mesh position={[0, 0.62, 0.2]} rotation={[Math.PI / 5, 0, 0]}>
-          <coneGeometry args={[0.38, 0.22, 20, 1, true]} />
-          <meshStandardMaterial color="#e6e8ea" metalness={0.6} roughness={0.35} side={THREE.DoubleSide} />
+        {/* Antenne parabolique sur son pied */}
+        <mesh position={[0, 0.58, 0]}>
+          <cylinderGeometry args={[0.03, 0.03, 0.25, 10]} />
+          <meshStandardMaterial color="#d9dde1" metalness={0.8} roughness={0.3} />
+        </mesh>
+        <mesh position={[0, 0.7, 0]}>
+          <latheGeometry args={[PROFIL_PARABOLE, 32]} />
+          <meshStandardMaterial color="#eef0f2" metalness={0.35} roughness={0.4} side={THREE.DoubleSide} />
         </mesh>
       </group>
     </group>
@@ -459,6 +578,8 @@ function Satellite({ orbite }) {
 }
 
 function Satellites({ nombre }) {
+  const tex = useMemo(texturesSatellite, []);
+  useEffect(() => () => Object.values(tex).forEach((t) => t.dispose()), [tex]);
   const orbites = useMemo(() => {
     const r = aleatoire(23);
     return Array.from({ length: Math.min(nombre, 12) }, (_, i) => ({
@@ -468,13 +589,13 @@ function Satellites({ nombre }) {
       inclinaison: [(r() - 0.5) * 1.6, r() * Math.PI, (r() - 0.5) * 0.6],
     }));
   }, [nombre]);
-  return orbites.map((o, i) => <Satellite key={i} orbite={o} />);
+  return orbites.map((o, i) => <Satellite key={i} orbite={o} tex={tex} />);
 }
 
 // ---------------------------------------------------------------- Lune
 function Lune() {
-  const texture = useLoader(THREE.TextureLoader, 'textures/lune-512.webp');
-  useMemo(() => { texture.colorSpace = THREE.SRGBColorSpace; }, [texture]);
+  const texture = useLoader(THREE.TextureLoader, 'textures/lune-1024.webp');
+  useMemo(() => { texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; }, [texture]);
   const ref = useRef();
   const viewport = useThree((s) => s.viewport);
   useFrame((_, delta) => {
@@ -486,7 +607,7 @@ function Lune() {
   });
   return (
     <mesh ref={ref}>
-      <sphereGeometry args={[0.085, 48, 24]} />
+      <sphereGeometry args={[0.085, 64, 32]} />
       <meshStandardMaterial map={texture} roughness={1} metalness={0} envMapIntensity={0} />
     </mesh>
   );
@@ -526,8 +647,10 @@ export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
   const [qualite, setQualite] = useState(3);
   const baisser = () => setQualite((q) => Math.max(0, q - 1));
   const hd = useMemo(() => !mobile, []); // eslint-disable-line react-hooks/exhaustive-deps -- textures choisies une fois
-  const bloom = !mobile && theme === 'sombre' && qualite >= 2;
-  const dpr = Math.min(globalThis.devicePixelRatio || 1, qualite === 3 ? 1.5 : qualite >= 1 ? 1.25 : 1);
+  const bloom = !mobile && theme === 'sombre' && qualite === 3;
+  // Résolution : celle de l'écran (jusqu'à 2× sur écran Retina / HiDPI), jamais en dessous de 1×.
+  const ecran = globalThis.devicePixelRatio || 1;
+  const dpr = Math.max(1, Math.min(ecran, qualite >= 2 ? 2 : qualite === 1 ? 1.5 : 1.25));
 
   useEffect(() => {
     mesurerEntete();
@@ -549,7 +672,7 @@ export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
         frameloop={anime ? 'always' : 'demand'}
         dpr={dpr}
         camera={{ position: [0, 0, 7], fov: 40, near: 0.1, far: 100 }}
-        gl={{ antialias: !bloom, alpha: true, powerPreference: 'high-performance' }}
+        gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
         style={{ pointerEvents: 'none' }}
       >
         <Temps />
@@ -568,8 +691,10 @@ export default function Fond3D({ kev, ouverts, theme, animation = 'auto' }) {
           </Ancre>
         </Suspense>
         {bloom && (
-          <EffectComposer multisampling={0} resolutionScale={0.5}>
-            <Bloom intensity={0.7} luminanceThreshold={0.6} luminanceSmoothing={0.3} mipmapBlur radius={0.65} resolutionScale={0.5} />
+          // La scène est rendue en pleine résolution avec anticrénelage 4× ; seule la lueur
+          // (un flou par nature) est calculée en demi-résolution.
+          <EffectComposer multisampling={4}>
+            <Bloom intensity={0.6} luminanceThreshold={0.65} luminanceSmoothing={0.25} mipmapBlur radius={0.6} resolutionScale={0.5} />
           </EffectComposer>
         )}
       </Canvas>
